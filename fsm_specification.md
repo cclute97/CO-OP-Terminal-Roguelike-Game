@@ -3,6 +3,7 @@
 - **Game:** Two-player cooperative text roguelike. The players descend a dungeon together and win or lose together.
 - **Scope:** Server-side game FSM. The server is authoritative: clients only send choices, and the server owns all game state and all randomness.
 - **Transport:** TCP, one connection per player. Message names (`CONNECT`, `LOBBY_WAIT`, `GAME_START`, `PICK_CLASS`, `MOVE`, `STATE_UPDATE`, `ERROR`, `DISCONNECT`, `GAME_OVER`) and their schemas are defined in `protocol_blueprint.md`.
+- **Concurrency:** each connection has a reader thread and a writer thread, and every transition below runs as one critical section under a single game-state lock (`concurrency_design.md`). The FSM itself does no socket I/O: it decides which messages are sent and which connections are closed.
 
 Viewing stats and inventory is client-side. Every `STATE_UPDATE` carries both players' stats and inventory, so a waiting player needs no request and no FSM transition to look at them.
 
@@ -85,12 +86,12 @@ How to read it:
 
 | Variable | Meaning |
 | --- | --- |
-| `players` | Two seats (Player 1, Player 2): socket, alias, chosen class |
+| `players` | Two seats (Player 1, Player 2): an opaque handle for the player's connection, alias, chosen class |
 | `phase` | `PATH`, `COMBAT` or `EVENT`; selects the `PLAYER_TURN` sub-state. `STATE_UPDATE` also reports `CLASS_SELECT` while the server is in that state |
 | `active_player` | The only player whose `MOVE` is accepted right now. Null while the enemies act |
 | `round` | Combat round number, starting at 1 for each combat encounter. Null outside combat |
 | `turn_order` | The two players in the order they act within a round, fixed for the encounter. The player who did not choose the path acts first. A player at 0 HP stays in the order but is skipped. Null outside combat |
-| `floor`, `final_floor` | Current depth and the depth of the boss floor |
+| `floor`, `final_floor` | Current depth and the depth of the boss floor. `final_floor` is 0 until the run is generated (transition 9) |
 | `rng` | Server-side random generator (floor layout, enemy rolls, loot drops, and which player receives each drop) |
 | Stats and items | For both players: current HP and MP, base stats, worn items by slot, carried items, effective stats (class base stats plus modifiers from worn items, clamped to each stat's range), and abilities. Also the current enemies, each with its own HP and stats. Broadcast in `STATE_UPDATE` |
 
@@ -99,7 +100,7 @@ How to read it:
 | State | Purpose and entry actions | Accepts | Sends |
 | --- | --- | --- | --- |
 | `INIT` | Create the listening socket, bind, listen | nothing | nothing |
-| `WAITING_FOR_PLAYERS` | Seat clients as they connect. The first connection becomes Player 1, the second becomes Player 2 | `CONNECT`; a seated client disconnecting | `LOBBY_WAIT` to Player 1; `ERROR` for a malformed `CONNECT` |
+| `WAITING_FOR_PLAYERS` | Seat clients as they send a valid `CONNECT`. The first becomes Player 1, the second becomes Player 2 | `CONNECT`; a seated client disconnecting | `LOBBY_WAIT` to Player 1; `ERROR` for a malformed `CONNECT` |
 | `IN_GAME` | Superstate for every state between the lobby and the end of the run | see sub-states | see sub-states |
 | `GAME_START` | Transient. Roles are fixed | nothing | `GAME_START` to both clients, including role and the available classes |
 | `CLASS_SELECT` | Each player picks a starting class, in either order, once each | `PICK_CLASS` from either player | `STATE_UPDATE` after each accepted pick; `ERROR` for an invalid or duplicate pick |
@@ -110,7 +111,7 @@ How to read it:
 | `EVALUATE_MOVE` | Transient. Apply the action. For a free action (`EQUIP` or `UNEQUIP`), update items, recompute effective stats and stop. Otherwise apply the action's effect using server RNG (damage to enemies, healing, and so on), spend any MP cost, then classify the result | nothing | `STATE_UPDATE` to both clients |
 | `ENEMY_TURN` | Transient, no client input. Every living enemy acts in order, using server RNG and its own stats against the effective stats of the players who are above 0 HP. Then classify the result | nothing | `STATE_UPDATE` to both clients |
 | `GAME_OVER` | Transient. Report the outcome | nothing | `GAME_OVER` (`VICTORY`, `DEFEAT` or `ABORTED`) to every client still connected |
-| `CLEANUP` | Close both client sockets and clear all session variables | nothing | nothing |
+| `CLEANUP` | Ask both connections to close (each sends its queued messages first) and clear all session variables | nothing | nothing |
 
 The `MOVE` action names (`CHOOSE_PATH`, `USE_ABILITY`, `USE_ITEM`, `EQUIP`, `UNEQUIP` and `CHOOSE_OPTION`) are defined in `protocol_blueprint.md`. `PICK_CLASS` is not a `MOVE` action: it is a message type of its own.
 
@@ -126,7 +127,7 @@ The `MOVE` action names (`CHOOSE_PATH`, `USE_ABILITY`, `USE_ITEM`, `EQUIP`, `UNE
 | 6 | `GAME_START` | Roles fixed | | Send `GAME_START` to both | `CLASS_SELECT` |
 | 7 | `CLASS_SELECT` | `PICK_CLASS` | Unknown class, or sender already picked | Send `ERROR` to sender | `CLASS_SELECT` |
 | 8 | `CLASS_SELECT` | `PICK_CLASS` | Valid; other player has not picked | Record pick; `STATE_UPDATE` | `CLASS_SELECT` |
-| 9 | `CLASS_SELECT` | `PICK_CLASS` | Valid; both players have now picked | Record pick; initialise both players' HP, MP, stats, abilities and starting items from their classes; generate the run with server RNG; `floor = 1`, `phase = PATH`, `active_player = Player 1`; `STATE_UPDATE` | `PLAYER_TURN` |
+| 9 | `CLASS_SELECT` | `PICK_CLASS` | Valid; both players have now picked | Record pick; initialise both players' HP, MP, stats, abilities and starting items from their classes; generate the run with server RNG (this sets `final_floor`); `floor = 1`, `phase = PATH`, `active_player = Player 1`; `STATE_UPDATE` | `PLAYER_TURN` |
 | 10 | `PLAYER_TURN` | `MOVE` | Sender is not `active_player` | Send `ERROR` (out of turn) to sender only; no state change | `PLAYER_TURN` |
 | 11 | `PLAYER_TURN` | `MOVE` | Sender is `active_player`, but the action is invalid or illegal for the current `phase` | Send `ERROR` (invalid move) to sender; no state change | `PLAYER_TURN` |
 | 12 | `PLAYER_TURN` | `MOVE` | Sender is `active_player` and the action is valid for the `phase` | | `EVALUATE_MOVE` |
@@ -139,7 +140,7 @@ The `MOVE` action names (`CHOOSE_PATH`, `USE_ABILITY`, `USE_ITEM`, `EQUIP`, `UNE
 | 19 | `ENEMY_TURN` | Enemies finished acting | At least one player above 0 HP | `round += 1`; `active_player` = the first player in `turn_order` who is above 0 HP; `STATE_UPDATE` | `PLAYER_TURN` |
 | 20 | any state in `IN_GAME` | Client disconnect or socket error (see 6.5) | Either player | Outcome = `ABORTED` | `GAME_OVER` |
 | 21 | `GAME_OVER` | Outcome ready | | Send `GAME_OVER` to remaining clients; send failures are ignored | `CLEANUP` |
-| 22 | `CLEANUP` | Cleanup complete | | Sockets closed, session variables cleared | `WAITING_FOR_PLAYERS` |
+| 22 | `CLEANUP` | Cleanup complete | | Both connections asked to close (queued messages are sent first), seats freed, session variables cleared | `WAITING_FOR_PLAYERS` |
 | 23 | `CLEANUP` | Server shutdown requested | | | (end) |
 
 ## 5. Valid and Invalid Messages
@@ -179,11 +180,11 @@ A message that cannot be parsed against the framing or the schema (including mis
 
 ### 6.4 Extra client
 
-While two players are seated, a `CONNECT` from a third client is answered with `ERROR` (reason: server full) and that connection is closed. A `CONNECT` from one of the two seated players gets `ERROR` (reason: unexpected message). No state changes.
+While two players are seated, a `CONNECT` from a third client is answered with `ERROR` (reason: server full) and that connection is closed. A `CONNECT` from one of the two seated players gets `ERROR` (reason: unexpected message). Any message other than `CONNECT` or `DISCONNECT` from a connection that has not been seated also gets `ERROR` (reason: unexpected message), and that connection stays unseated. No state changes.
 
 ### 6.5 Disconnects
 
-Either player can leave at any time. The server detects it through one of these signals:
+Either player can leave at any time. The server detects it through one of these signals. The connection's reader thread or writer thread sees the signal and calls the idempotent `on_disconnect`, which runs the transition below under the game-state lock, so one departure causes one transition even if several signals arrive:
 
 | Signal | Meaning |
 | --- | --- |
@@ -192,6 +193,7 @@ Either player can leave at any time. The server detects it through one of these 
 | `ConnectionResetError` | Peer reset the connection (TCP RST), for example the process was killed |
 | `BrokenPipeError` / `ConnectionAbortedError` | A send was attempted on a connection whose peer is gone |
 | `TimeoutError` | A configured socket timeout expired |
+| Any other `OSError` | Another socket error, for example host or network unreachable |
 
 Handling by state:
 
@@ -201,7 +203,7 @@ Handling by state:
 
 ### 6.6 Post-game reset
 
-`CLEANUP` closes both client sockets, clears `players`, `phase`, `active_player`, `round`, `turn_order`, `floor`, `rng` and all stats and item state, then returns to `WAITING_FOR_PLAYERS` (transition 22). Players reconnect with `CONNECT` to start another run. A shutdown request ends the FSM instead (transition 23).
+`CLEANUP` clears `players`, `phase`, `active_player`, `round`, `turn_order`, `floor`, `rng` and all stats and item state, frees both seats, marks both connections departed and asks both connections to close, then returns to `WAITING_FOR_PLAYERS` (transition 22). Each connection sends its queued messages first, so the final `GAME_OVER` is not lost, and its socket is closed within `CLOSE_GRACE` seconds. A player who reconnects right away gets a new connection and is not affected by the old ones. Players reconnect with `CONNECT` to start another run. A shutdown request ends the FSM instead (transition 23).
 
 ## 7. Assumptions
 
@@ -210,7 +212,8 @@ Handling by state:
 - Within a combat round the order is fixed for the encounter, with the player who did not choose the path acting first. All living enemies act, in list order, after both players have acted.
 - `EQUIP` and `UNEQUIP` are free actions that the active player can use in any `PLAYER_TURN` sub-state. `USE_ITEM` is not free.
 - Loot from a chest or a kill goes to a randomly chosen player (a server-side coin flip using `rng`). It needs no message of its own: the new item appears in the recipient's carried items in the next `STATE_UPDATE`, and the recipient may be the player who is waiting.
-- A disconnect during a run always ends the run as `ABORTED`. There is no reconnect or grace period in Sprint 1.
+- A disconnect during a run always ends the run as `ABORTED`. There is no reconnect or grace period in the current design.
 - "Party defeated" means both players are at 0 HP in the same combat encounter, and "boss defeated" means the encounter on `final_floor` is cleared.
 - HP and MP regenerate outside combat, at rates set by `endurance` and `attunement`. The rules for it are not defined yet.
+- **Not yet specified.** These rules are open, and code must not invent them: the damage, healing and regeneration formulas; enemy behavior; what happens when a caster's `knowledge` is below an ability's `min_knowledge` (backfire), and whether base or effective `knowledge` is compared; whether a heal can target a player at 0 HP; what each consumable and each event option does, whether an event ends after one option, and whether an event can reduce a player to 0 HP; the contents of classes, items, abilities, enemies, events and loot; and how a run is generated (the paths on each floor and the value of `final_floor`).
 - `MOVE` action names and the `ERROR` reason codes are defined in `protocol_blueprint.md`.

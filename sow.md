@@ -4,6 +4,8 @@
 **Date:** 2026-09-19  
 **Course:** CS 457 - Computer Networks  
 **Target Server Domain:** `server.clute.edu`  
+**Last updated:** 2026-10-17  
+**Specification files:** `protocol_blueprint.md`, `fsm_specification.md`, `ai_prompts.md`, `concurrency_design.md`, `sequence_diagram.md`  
 
 ---
 
@@ -22,65 +24,70 @@
 - **Game Summary:** Two players start at the surface and try to work their way down to the bottom of a dungeon. Turn based combat and basic rpg mechanics, each run will be different. You'll have branching paths to choose from, alternating who picks the path, and some kind of encounter on each floor, similar to slay the spire. 
 
 ### 1.2 Core Game Rules & Win/Draw Conditions
-- **Turn Mechanics:** Turns will alternate between players. One player will have their turn to either choose the path or take an action during combat / a non-combat encounter. The other player will wait during this, but will be able to view stats/inventory. 
-- **Victory Condition:** Players win the game if they make it to the final floor and successfully handle whatever dwells there... Players either win together or lose together. 
+- **Turn Mechanics:** Turns will alternate between players. One player will have their turn to either choose the path or take an action during combat / a non-combat encounter. The other player will wait during this, but will be able to view stats/inventory. Combat is played in rounds: the player who did not choose the path acts first, then the other player, then the enemies act, and a player at 0 HP is skipped. The player who picks the path alternates by floor (Player 1 on odd floors, Player 2 on even floors). Equipping and unequipping items are free actions that do not end a turn. 
+- **Victory Condition:** Players win the game if they make it to the final floor and successfully handle whatever dwells there... Players either win together or lose together. The run is lost if both players are at 0 HP in the same combat, and it ends as aborted, with no winner, if a player disconnects. 
 - **Draw/Tie Condition:** There is no draw/tie condition. It is both players winning, or both players losing. 
 ---
 
 ## 2. Application-Layer Messaging Protocol Blueprint (Sprint 1 Deliverable)
 
 ### 2.1 Message Transport & Serialization Format
-- **Transport Protocol:** TCP
-- **Serialization Format:** [JSON / Fixed-Header Binary / Delimited Text]
-- **Framing Mechanism:** [e.g., Newline-delimited (`\n`) JSON payloads OR 4-byte big-endian length prefix]
+- **Transport Protocol:** TCP, one connection per player.
+- **Serialization Format:** JSON, UTF-8, written compactly (no pretty-printing). Every message is an object with the same envelope: `msg_type`, `timestamp` (Unix epoch seconds) and `payload`. A message has no player id: the server knows who sent it from the socket, so a client cannot pretend to be the other player.
+- **Framing Mechanism:** Newline-delimited (`\n`) JSON, one message per line, at most 65536 bytes. Receivers keep a byte buffer per connection and split on the LF byte, because a single `recv()` can return part of a message or several messages. Senders always write whole messages with `sendall()` (section 3.1 says which thread does it).
+- **Authoritative definition:** `protocol_blueprint.md` defines the framing, every message schema, the validation order and the ERROR reasons.
 
 ### 2.2 Message Schema Definitions
 
 #### Message Types:
-1. `CONNECT` (Client -> Server): Request to join the game room.
-2. `LOBBY_WAIT` (Server -> Client): Notification that server is waiting for Player 2.
-3. `GAME_START` (Server -> Clients): Game initiated, assigns roles (e.g. Player X vs Player O).
-4. `MOVE` (Client -> Server): Player action (e.g., cell coordinates or answer choice).
-5. `STATE_UPDATE` (Server -> Clients): Broadcast current game board / state and active player turn.
-6. `GAME_OVER` (Server -> Clients): Victory / Draw notification with final scores.
-7. `ERROR` (Server -> Client): Invalid move or malformed packet error.
+1. `CONNECT` (Client -> Server): Request to join the game with an alias. The first valid one becomes Player 1 (`P1`) and the second Player 2 (`P2`).
+2. `LOBBY_WAIT` (Server -> first client): The seat is confirmed and the server is waiting for a second player.
+3. `GAME_START` (Server -> both clients): Game initiated. Assigns each client its role (`P1` or `P2`) and lists the starting classes.
+4. `PICK_CLASS` (Client -> Server): Choose a starting class. Either player may pick first, once each.
+5. `MOVE` (Client -> Server): Every gameplay action, named by an `action` field: `CHOOSE_PATH`, `USE_ABILITY`, `USE_ITEM`, `EQUIP`, `UNEQUIP` or `CHOOSE_OPTION`. Accepted only from the active player.
+6. `STATE_UPDATE` (Server -> both clients): A full snapshot of the game: phase, floor, active player, combat round and turn order, both players' stats, HP/MP, equipment, inventory and abilities, the paths, enemies or event on offer, and a log. Both clients receive identical content.
+7. `ERROR` (Server -> one client): A rejected message, with a reason (`MALFORMED`, `UNEXPECTED_MESSAGE`, `OUT_OF_TURN`, `INVALID_MOVE` or `SERVER_FULL`) and whether the connection is closed afterwards. Only the sender is told.
+8. `GAME_OVER` (Server -> every connected client): The outcome (`VICTORY`, `DEFEAT` or `ABORTED`) and the deepest floor reached.
+9. `DISCONNECT` (Client -> Server): Orderly departure.
 
 #### Example JSON Protocol Schema:
+A `MOVE` (shown pretty-printed here; on the wire it is one compact line):
 ```json
 {
   "msg_type": "MOVE",
-  "player_id": "Player_1",
+  "timestamp": 1727000102,
   "payload": {
-    "row": 0,
-    "col": 2
-  },
-  "timestamp": 1727000000
+    "action": "USE_ABILITY",
+    "ability_id": "firebolt",
+    "target_id": "e1"
+  }
 }
 ```
 
 ---
 
 ### 2.3 Game State Machine (FSM) Design (Sprint 1 Deliverable)
-- **State Transitions:** Detail state flow: `INIT` -> `WAITING_FOR_PLAYERS` -> `PLAYER_TURN` -> `EVALUATE_MOVE` -> `CHECK_WIN_DRAW` -> `GAME_OVER` -> `CLEANUP`.
+- **State Transitions:** `INIT` -> `WAITING_FOR_PLAYERS` -> `GAME_START` -> `CLASS_SELECT` -> `PLAYER_TURN` -> `EVALUATE_MOVE` -> back to `PLAYER_TURN`, with an `ENEMY_TURN` after each combat round, until `GAME_OVER` -> `CLEANUP` -> `WAITING_FOR_PLAYERS`. `PLAYER_TURN` has three sub-states chosen by the current phase: `PATH_SELECT`, `COMBAT_ACTION` and `EVENT_ACTION`. A disconnect in any in-game state goes to `GAME_OVER` with the outcome `ABORTED`. There is no draw state, because the players win or lose together.
+- **Authoritative definition:** `fsm_specification.md` has the Mermaid state diagram, the 23 numbered transitions, the turn rules and the error handling.
 
 ---
 
 ## 3. Game Behavior & Server Concurrency Architecture (Sprint 2 Deliverable)
 
 ### 3.1 Server Concurrency Strategy
-- **Architecture Choice:** [Multi-Threading (`threading.Thread`) OR Non-blocking I/O multiplexing (`select.select` / `selectors`)]
-- **Synchronization Logic:** Explain how shared game state and client list are thread-safe (e.g. `threading.Lock`) to prevent race conditions during turn processing.
+- **Architecture Choice:** Multi-Threading (`threading.Thread`). One accept thread, and for each connection a reader thread (a blocking `recv()` loop) and a writer thread (sends that connection's queued messages with `sendall()`).
+- **Synchronization Logic:** One `threading.Lock`, `state_lock`, guards all shared game state: the session variables, both players' data, the enemies, the seats and the registry of connections that have not been seated. A message is parsed outside the lock. Validation, the state change and the queuing of every resulting message then happen in one critical section (`with state_lock:`), so a check and the change it allows can never be separated by another thread. Inside the lock there is no blocking I/O (sending only queues the message), so a stalled client can block only its own writer thread, and no thread takes the lock twice. A connection failure is reported from outside the lock to an idempotent `on_disconnect`, and a `DISCONNECT` message is handled inside the critical section by the same departure logic. The critical sections and the hazard analysis are in `concurrency_design.md`.
 
 ### 3.2 State & Score Synchronization Across Clients
-- **Turn Enforcement:** Detail how the server validates active player ID before processing moves and broadcasts updated turn notifications to all clients.
-- **Score & Board Synchronization:** Describe how state broadcasts keep client screens synchronized in real time.
+- **Turn Enforcement:** The server identifies the sender by its socket (its seat), never by a field in the message. A `MOVE` from anyone but the active player gets `ERROR` `OUT_OF_TURN`, and an illegal `MOVE` from the active player gets `ERROR` `INVALID_MOVE`. A rejected message is answered to the sender only and changes nothing. An accepted move is applied, and the new `STATE_UPDATE` is broadcast with the new `active_player`.
+- **Score & Board Synchronization:** The game is cooperative, so there is no leaderboard. The shared score is the party's progress: the floor, both players' HP and MP, the enemies' HP and the combat round. All of it is carried in every `STATE_UPDATE`. The server builds one snapshot per update and queues it for both players in the same critical section with the same timestamp, so both clients receive the same updates in the same order and never have to merge partial information. The final shared score is `floor_reached` in `GAME_OVER`. The sequence diagrams are in `sequence_diagram.md`.
 
 ---
 
 ## 4. Coding & AI Implementation Plan (Sprint 3)
 
-- **Permitted AI Tools:** [e.g., GitHub Copilot, ChatGPT, Claude]
-- **AI Prompting & Constraint Strategy:** Explain how you will constrain AI models to generate code (in Python or your chosen language) that adheres strictly to the protocol blueprint and FSM designed in Sprints 1 & 2.
+- **Permitted AI Tools:** Claude Code (Anthropic), working inside the project folder.
+- **AI Prompting & Constraint Strategy:** The specification files are the source of truth and live in the repository, so the AI works from the exact text. `ai_prompts.md` holds the `CLAUDE.md` system prompt with the rules the AI must follow (exact names, framing, validation order, server authority, no invented rules, and the threading and locking rules), seven small task prompts that are run one per session, and test vectors that are written before any code. Code is accepted only when the tests pass and the review checklist is clean, and the tests and specification files are never edited to make code pass.
 - **Implementation Risk Management:** Detail your plan to leverage past programming experience and manage time to ensure code completion on schedule.
 
 ---

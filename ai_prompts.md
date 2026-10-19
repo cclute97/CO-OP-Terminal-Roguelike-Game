@@ -1,7 +1,7 @@
 # AI Prompting and Constraint Strategy
 
 - **AI tool:** Claude Code (Anthropic), working inside the project folder.
-- **Source of truth:** `protocol_blueprint.md` (wire format) and `fsm_specification.md` (server states and transitions). The AI may use no other format.
+- **Source of truth:** `protocol_blueprint.md` (wire format), `fsm_specification.md` (server states and transitions) and `concurrency_design.md` (threads, lock, output queues). The AI may use no other format.
 - **Goal:** every function that turns a message into bytes, or bytes into a message, matches the blueprint exactly. Generic socket boilerplate is not accepted.
 - **Prompt set:** v1
 
@@ -25,13 +25,19 @@ Generic AI output for a socket game fails in predictable ways. Each rule in the 
 | --- | --- | --- |
 | Treats one `recv()` as one message | Framing rule: buffer per connection, split on LF | F1, F3, F5 |
 | Spins forever when `recv()` returns `b""` | Sockets rule: `b""` is EOF | F10, C9 |
-| Uses `send()` and loses part of a long message | Framing rule: always `sendall` | C8 (the fake socket has no `send`) |
+| Uses `send()` and loses part of a long message | Framing rule: only the writer thread calls `sendall` | C8 (the fake socket has only `sendall`) |
 | Invents field names such as `type`, `data` or `player` | Envelope and Names rules | S1 to S3, D1 to D5, P8 to P10 |
 | Pretty-prints JSON, or lets a raw newline into a message | Framing rule: compact JSON, one LF | S1 to S4 |
 | Accepts `true` or `1.5` where an int is required | Types rule | P12, P13, P21 |
 | Crashes the server on malformed input | Parsers never raise | P5 to P8, F9 |
 | Trusts an identity sent by the client | Envelope rule: no `player_id`, identity comes from the socket | P3, L9 |
-| Swallows every exception around sockets | Sockets rule: catch the named exceptions | C2 to C4 and the grep in section 6 |
+| Swallows every exception around sockets | Sockets rule: catch the named exceptions, then `OSError` | C2 to C4, C15 and the grep in section 6 |
+| Leaves a socket open when something raises while a connection ends | Sockets rule: `finally` closes the connection even if reporting its end raises | C16 |
+| Lets a connection that has already left speak again, or be seated twice | Concurrency rule 11: a departed connection is ignored | C13 |
+| Calls `sendall`, `recv`, `join` or `on_disconnect` while holding `state_lock`, or takes the lock twice | Concurrency rule 11 | C13 and the checks in section 6 |
+| Lets a stalled client freeze the other player, or lets two threads write to one socket | Concurrency rule 11: `send_to` only queues, one writer thread per connection | C8, C10 |
+| Closes a connection before its last message (fatal `ERROR`, `GAME_OVER`) has been sent | Sockets rule: close through `close_connection` | C5, C11 |
+| Gives the two players different timestamps or a different order for one update | Concurrency rule 11: one timestamp per critical section, `P1` before `P2` | C14 |
 | Adds heartbeats, acknowledgements or extra message types | Forbidden list | D1, D2 |
 | Lets the client compute damage or other results | Server authority rule | review checklist |
 | Invents damage formulas or enemy behavior | Unspecified-rules rule | review checklist |
@@ -42,28 +48,30 @@ Generic AI output for a socket game fails in predictable ways. Each rule in the 
 Copy this block into `CLAUDE.md` in the repository root.
 
 ```markdown
-# Project rules: CS457 cooperative dungeon game (Sprint 2)
+# Project rules: CS457 cooperative dungeon game (Sprint 3)
 
-You are implementing a two-player cooperative text roguelike over TCP in Python 3.12. Use the standard library and pytest only.
+You are implementing a two-player cooperative text roguelike over TCP in Python 3.12. Use the standard library (including threading and queue) and pytest only.
 
 ## Source of truth
 - protocol_blueprint.md defines the wire format: framing, the nine message types and their fields, validation order, ERROR reasons and connection handling.
 - fsm_specification.md defines the server states, the 23 transitions, the turn rules and the edge cases.
+- concurrency_design.md defines the threads, the lock, the output queues and the critical sections.
 - Read the sections a task names before writing any code. Never work from memory or from a summary of these files.
-- If the two documents disagree, or the task needs something they do not specify, stop and ask. Do not guess and do not improve the design.
-- Never edit either document. If you think one is wrong, say so in your reply.
+- If the documents disagree, or the task needs something they do not specify, stop and ask. Do not guess and do not improve the design.
+- Never edit any of these documents. If you think one is wrong, say so in your reply.
 
 ## Rules you must follow
-1. Framing. One message per line: compact JSON (json.dumps with separators=(",", ":") and the default ensure_ascii), UTF-8, ended by a single LF byte. Receivers keep a bytes buffer per connection and split on b"\n" only, before decoding. Always send with sendall. MAX_LINE is 65536.
+1. Framing. One message per line: compact JSON (json.dumps with separators=(",", ":") and the default ensure_ascii), UTF-8, ended by a single LF byte. Receivers keep a bytes buffer per connection and split on b"\n" only, before decoding. Only a connection's writer thread calls sendall on its socket, and it sends whole messages. MAX_LINE is 65536.
 2. Envelope. Exactly the keys msg_type, timestamp (int) and payload (object). Extra keys are ignored on input and never produced on output. There is no sender or player_id field: identity comes from the socket.
 3. Names. Use the exact strings from the documents for message types, MOVE actions, ERROR reasons, roles ("P1", "P2"), phases, slots, stat keys, ability kinds and targets, and game outcomes. Never rename, abbreviate or add one.
 4. Types. A JSON boolean is not an integer. A float is not an integer. Check every range and format the tables state (the alias pattern, the stat ranges).
 5. Validation order. Follow the seven steps in blueprint section 5 in that order. The first failure wins and produces the ERROR reason the blueprint defines. A rejected message never changes game state. The connection stays open unless the error is fatal.
 6. Parsers never raise on bad input. They return an error value that carries the ERROR reason.
 7. Server authority. The server computes every result: damage, healing, HP and MP, effective stats, equipment checks, loot and enemy actions. Clients send choices only and render STATE_UPDATE snapshots.
-8. Sockets. recv() returning b"" is EOF and ends the receive loop. Catch ConnectionResetError, ConnectionAbortedError, BrokenPipeError and TimeoutError by name, as in blueprint section 6. on_disconnect is idempotent. Every send goes through send_to.
+8. Sockets. recv() returning b"" is EOF and ends the receive loop. Catch ConnectionResetError, ConnectionAbortedError, BrokenPipeError and TimeoutError by name where the cause matters, and OSError last for every other socket error, as in blueprint section 6.4. on_disconnect is idempotent. Every send goes through send_to, which only queues the message. Close a connection with close_connection, never with a bare sock.close(). Every accepted socket gets SO_KEEPALIVE (with the KEEPALIVE values in blueprint section 7) and TCP_NODELAY.
 9. State machine. Implement the states and transitions exactly as fsm_specification.md section 4 lists them. Each handler cites its transition number or numbers in a one-line docstring.
-10. Unspecified rules. Damage and healing formulas, regeneration, enemy behavior, and the contents of classes, items, abilities and enemies are not specified yet. Leave a clearly named function that raises NotImplementedError and tell me. Do not invent a rule.
+10. Unspecified rules. The rules listed under "Not yet specified" in fsm_specification.md section 7 are not decided. Leave a clearly named function that raises NotImplementedError and tell me. Do not invent a rule.
+11. Concurrency. One accept thread, and per connection one reader thread (serve_client) and one writer thread (writer_loop). One lock, state_lock, guards all game state, the seats and the registry of unseated connections. Take it only with `with state_lock:`. Parse (blueprint steps 1 to 4) outside it. Validate (steps 5 to 7), apply and queue the results in one critical section, with one timestamp for every message queued in it and P1's copy before P2's. Inside the lock there is no recv, sendall, sleep, join, blocking queue put, or call to on_disconnect or any other function that takes the lock. The FSM code takes no lock and does no I/O: it returns the messages to send and the connections to close. A DISCONNECT message is handled inside the critical section by depart(), the logic that on_disconnect also uses. Anything a departed connection still sends is ignored.
 
 ## Forbidden
 - New or renamed message types, fields, enum values, states or ERROR reasons. No heartbeats, acknowledgements, version fields or chat.
@@ -72,6 +80,7 @@ You are implementing a two-player cooperative text roguelike over TCP in Python 
 - A bare except, or except Exception, around socket code.
 - Game logic in the client. Trusting any value from a client without validating it.
 - Dependencies other than the standard library and pytest.
+- Holding state_lock across any blocking call, taking it twice in one thread, calling sendall outside writer_loop, creating a second lock, or starting any thread other than the accept, reader and writer threads.
 - Generic socket boilerplate that is not tied to a section of the blueprint.
 
 ## How to work
@@ -98,12 +107,12 @@ Create these files, with one pytest test per vector, named after the vector ID (
 - tests/test_serialization.py: vectors S1 to S8
 - tests/test_parsing.py: vectors P1 to P26 and Q1 to Q14
 - tests/test_schema_drift.py: vectors D1 to D7
-- tests/test_lifecycle.py: vectors C1 to C9
+- tests/test_lifecycle.py: vectors C1 to C16
 
 Rules:
-- Import protocol.py (encode, read_lines, parse_message, Message, ProtocolError, FramingError, MESSAGE_TYPES, MOVE_ACTIONS, ERROR_REASONS, SLOTS, STAT_KEYS, MAX_LINE) and server.py (serve_client, send_to, on_disconnect, fsm_disconnect). Do not create these modules.
-- In lifecycle tests, replace server.handle_line and server.on_disconnect with recording stubs (monkeypatch). For C6, replace server.fsm_disconnect instead and keep the real on_disconnect.
-- Use a FakeSocket: recv() returns the next chunk from a list, then b"" once, and the test fails if recv() is called again after that. The fake used for send_to has only sendall().
+- Import protocol.py (encode, read_lines, parse_message, Message, ProtocolError, FramingError, MESSAGE_TYPES, MOVE_ACTIONS, ERROR_REASONS, SLOTS, STAT_KEYS, MAX_LINE) and server.py (serve_client, send_to, writer_loop, close_connection, on_disconnect, fsm_disconnect, depart, fsm_handle, handle_line, dispatch, state_lock, CLOSE, MAX_OUTQ, CLOSE_GRACE). Do not create these modules.
+- In lifecycle tests, replace server.handle_line and server.on_disconnect with recording stubs (monkeypatch). For C6, replace server.fsm_disconnect instead and keep the real handle_line, dispatch, depart and on_disconnect. For C13 and C14, replace server.parse_message and server.fsm_handle with stubs and keep the real handle_line and dispatch.
+- Use a FakeSocket: recv() returns the next chunk from a list, then b"" once, and the test fails if recv() is called again after that. The fake used for writer_loop has only sendall(). Use a small player object with sock, outq (a queue.Queue), cause, a kill() that counts its calls, and a writer stub with join() and is_alive().
 - Use only the inputs and expected results in the tables. Do not add vectors of your own.
 - Where a vector says "every sample in the blueprint", load the JSON code blocks from protocol_blueprint.md when the test runs. Do not copy them.
 - Skip section 5.6 (game-state vectors) for now.
@@ -199,23 +208,27 @@ Done when: they pass. Reply with the tests run and the sections used.
 ### Prompt 6: connection lifecycle
 
 ```text
-Task: implement the connection lifecycle in server.py.
+Task: implement the connection lifecycle and the locking skeleton in server.py.
 
-Read: protocol_blueprint.md section 6 (all of it) and fsm_specification.md section 6.5.
+Read: concurrency_design.md sections 2 to 5 and 8, protocol_blueprint.md sections 6 and 7, and fsm_specification.md section 6.5.
 
-Implement serve_client(sock, player), send_to(player, msg_type, payload) and on_disconnect(player, cause) as shown in blueprint section 6.4, with these additions:
-- on_disconnect is idempotent. The first call for a player marks it disconnected and calls fsm_disconnect(player, cause), a stub you define that records the call. Later calls do nothing.
-- Enable SO_KEEPALIVE on each accepted socket.
-- No application heartbeat, and no short recv() timeout (blueprint section 6.3).
+Implement serve_client(sock, player), send_to(player, msg_type, payload, timestamp=None), writer_loop(player), close_connection(player) and on_disconnect(player, cause) as shown in blueprint section 6.4, plus these pieces from concurrency_design.md:
+- A Conn class (sock, outq with maxsize=MAX_OUTQ, seat, departed, cause, the reader and writer threads, and kill(), which calls shutdown(SHUT_RDWR) and ignores OSError) and the accept loop with its limits: SO_KEEPALIVE with the KEEPALIVE values, TCP_NODELAY, UNSEATED_TIMEOUT until the player is seated, MAX_UNSEATED, and a 1 second accept timeout. An OSError from accept() never stops the loop.
+- state_lock, a threading.Lock, a module-level session made by new_session(), and handle_line(player, line): parse_message outside the lock, then dispatch(player, message) inside `with state_lock:`. The line is dropped if the player is already departed.
+- dispatch(player, message), which runs with the lock held. A DISCONNECT message calls depart(player, "DISCONNECT"). Any other message goes to fsm_handle(session, Event(player, message)). dispatch then takes one timestamp, queues every message of the result with send_to using that timestamp in the order returned, queues CLOSE for every connection in the result's close list, and, if the result says the sender was just seated, records its seat, removes it from the registry of unseated connections and calls sock.settimeout(None).
+- depart(player, cause), which runs with the lock held: if the player is not yet departed it marks it departed, calls fsm_disconnect(player, cause) and queues CLOSE for that connection. on_disconnect(player, cause) is `with state_lock:` followed by depart(player, cause), so it is idempotent.
+- fsm_handle, new_session and fsm_disconnect(player, cause) are stubs until prompt 7. fsm_disconnect records the call and returns nothing.
 
 Rules:
-- Catch ConnectionResetError, ConnectionAbortedError, BrokenPipeError, TimeoutError and FramingError by name, as the blueprint does. No bare except and no except Exception.
-- Every send goes through send_to, which uses sendall and charges a failure to the recipient, not to the player whose message is being handled.
+- Catch ConnectionResetError, ConnectionAbortedError, BrokenPipeError and TimeoutError by name where the cause matters, and OSError last for every other socket error, as the blueprint does. No bare except and no except Exception.
+- Every send goes through send_to, which only queues (put_nowait). Only writer_loop calls sendall.
+- Inside `with state_lock:` there is no recv, sendall, sleep, join, blocking queue put, or call to on_disconnect. Code that holds the lock never takes it again. A full queue is handled by kill(), as in the blueprint.
 - recv() returning b"" ends the loop through read_lines. Do not add another recv() loop.
-- sock.close() is called in a finally block.
-- handle_line(player, line) is a stub for now; the game logic arrives in prompt 7. Keep its name so tests can replace it.
+- serve_client's finally block calls on_disconnect once and then close_connection, and close_connection runs even if on_disconnect raises.
+- No application heartbeat, and no recv() timeout on a seated player (blueprint section 6.3).
+- Create no lock other than state_lock, and no thread other than the accept, reader and writer threads.
 
-Tests that must pass: tests/test_lifecycle.py C1 to C9.
+Tests that must pass: tests/test_lifecycle.py C1 to C16. C6, C13 and C14 use the stubs for fsm_handle and fsm_disconnect.
 Done when: they pass. Reply with the tests run and the sections used.
 ```
 
@@ -224,18 +237,18 @@ Done when: they pass. Reply with the tests run and the sections used.
 ```text
 Task: implement the server game state machine in fsm.py.
 
-Read: all of fsm_specification.md, and protocol_blueprint.md sections 4, 5 and 7.
+Read: all of fsm_specification.md, protocol_blueprint.md sections 4, 5 and 7, and concurrency_design.md section 4.
 
 Rules:
 - The states are exactly those in fsm_specification.md section 3. PLAYER_TURN has three sub-states, chosen by phase. The decision nodes of the diagram (lobby_check, class_check, turn_check, move_check, outcome, enemy_outcome, phase_check) are small pure functions.
 - Implement every transition, 1 to 23, of section 4. Each handler has a one-line docstring that cites its transition number or numbers.
 - Apply validation steps 5 to 7 of blueprint section 5 in that order, with the ERROR reasons defined there. A rejected message changes nothing.
-- Handlers take (session, event) and return a list of (recipient, msg_type, payload) to send. They never touch sockets, so tests can build a session directly.
+- fsm.py defines the dataclasses Event(sender, message), Departure(cause) and Result(messages, close, seated=None), the function handle(session, event) -> Result, and new_session(). messages is a list of (recipient, msg_type, payload). close is a list of recipients whose connections are closed once their queued messages are sent. seated is the role the sender was just seated as, or None. A recipient is "P1", "P2", or the sender's own handle for a client without a seat. An event is Event(sender, message), where message is a parsed Message or a Departure(cause). Handlers never touch sockets, locks or queues, so tests can build a session directly.
 - All results are computed here, on the server. Use session.rng (a random.Random) for every random choice so tests can seed it.
-- The damage and healing formulas, regeneration, enemy behavior, and the contents of classes, items, abilities and enemies are not specified. Create clearly named functions that raise NotImplementedError (for example compute_damage) and list them in your reply. Do not invent a rule.
-- Connect the result to server.handle_line from prompt 6, using parse_message from protocol.py.
+- The rules listed under "Not yet specified" in fsm_specification.md section 7 are not decided. Create clearly named functions that raise NotImplementedError (for example compute_damage) and list them in your reply. Do not invent a rule.
+- Connect the FSM to server.py from prompt 6: server.py imports handle as fsm_handle and new_session, and dispatch calls fsm_handle while holding state_lock and queues the Result. A DISCONNECT message never reaches the FSM: depart() turns it, like every other departure, into Event(sender, Departure(cause)) through fsm_disconnect (transitions 4, 20, 21 and 22). The FSM never takes the lock and never calls on_disconnect.
 
-Tests: write tests/test_fsm.py from vectors L1 to L21 in ai_prompts.md section 5.6, one test per vector, and make them pass. Vectors L15 to L20 need an unspecified rule (damage or enemy behavior), so each test injects a stub for it.
+Tests: write tests/test_fsm.py from vectors L1 to L22 in ai_prompts.md section 5.6, one test per vector, and make them pass. Vectors L15 to L20 need an unspecified rule (damage or enemy behavior), so each test injects a stub for it.
 Done when: they pass and nothing from earlier prompts fails. Reply with the tests run, the functions that raise NotImplementedError, and the sections used.
 Stop and ask if a vector or a transition is ambiguous.
 ```
@@ -353,7 +366,7 @@ These tests read `protocol_blueprint.md` when they run. If someone changes the b
 
 ### 5.6 Game state: the server FSM
 
-Each vector gives a state, an event, and what must follow. They are checked in Sprint 2, in `tests/test_fsm.py` (prompt 7).
+Each vector gives a state, an event, and what must follow. They are checked in Sprint 3, in `tests/test_fsm.py` (prompt 7).
 
 | ID | Given and when | Expected |
 | --- | --- | --- |
@@ -363,7 +376,7 @@ Each vector gives a state, an event, and what must follow. They are checked in S
 | L4 | `P1` is seated and waiting. The same client sends `CONNECT` again | `ERROR` `UNEXPECTED_MESSAGE` |
 | L5 | `CLASS_SELECT`. Either player sends a `MOVE` | `ERROR` `UNEXPECTED_MESSAGE` |
 | L6 | `CLASS_SELECT`. A player sends a second `PICK_CLASS`, or a `class_id` that was not offered | `ERROR` `INVALID_MOVE` for each |
-| L7 | `CLASS_SELECT`. Both players have picked | One `STATE_UPDATE` to both: phase `PATH`, floor 1, `active_player` `P1`. Each character has `hp`, `mp`, stats, items and abilities from their class |
+| L7 | `CLASS_SELECT`. Both players have picked | One `STATE_UPDATE` to both: phase `PATH`, floor 1, `final_floor` greater than 0, `active_player` `P1`. Each character has `hp`, `mp`, stats, items and abilities from their class |
 | L8 | `PLAYER_TURN`. A player sends `PICK_CLASS` | `ERROR` `UNEXPECTED_MESSAGE` |
 | L9 | `PLAYER_TURN`, `P1` active. `P2` sends any `MOVE`, including `EQUIP` | `ERROR` `OUT_OF_TURN` to `P2` only. Nothing changes |
 | L10 | Phase `PATH`. The active player sends `USE_ABILITY`, or `CHOOSE_PATH` with a `path_id` that was not offered | `ERROR` `INVALID_MOVE` for each |
@@ -378,20 +391,28 @@ Each vector gives a state, an event, and what must follow. They are checked in S
 | L19 | Combat. The first player of the round kills the last enemy | The second player and the enemy phase are skipped. Phase `PATH`, and `active_player` is the path picker for the new floor (`P1` on odd floors, `P2` on even floors) |
 | L20 | Final floor. The last enemy dies | `GAME_OVER` `VICTORY` |
 | L21 | Either player disconnects during `IN_GAME` | The remaining player gets `GAME_OVER` `ABORTED`. The server goes through `CLEANUP` back to `WAITING_FOR_PLAYERS` |
+| L22 | A connection that has not been seated sends a `MOVE`, a `PICK_CLASS` or any other message except `CONNECT` and `DISCONNECT` | `ERROR` `UNEXPECTED_MESSAGE` to that connection only. It stays unseated and game state is unchanged |
 
 ### 5.7 Connection lifecycle
 
 | ID | Given | Expected |
 | --- | --- | --- |
-| C1 | `recv()` returns M1, M2 and M3 (one chunk), then `b""` | `handle_line` is called three times with M1, M2, M3. `on_disconnect` is called once with cause `"EOF"`. The socket is closed |
-| C2 | `recv()` raises `ConnectionResetError` | `on_disconnect` is called with cause `"RST"`. The socket is closed |
+| C1 | `recv()` returns M1, M2 and M3 (one chunk), then `b""` | `handle_line` is called three times with M1, M2, M3. `on_disconnect` is called once with cause `"EOF"`. `CLOSE` is queued and the socket is closed |
+| C2 | `recv()` raises `ConnectionResetError` | `on_disconnect` is called with cause `"RST"`. `CLOSE` is queued and the socket is closed |
 | C3 | `recv()` raises `BrokenPipeError` | `on_disconnect` is called with cause `"BROKEN_PIPE"` |
 | C4 | `recv()` raises `TimeoutError` | `on_disconnect` is called with cause `"TIMEOUT"` |
-| C5 | `recv()` returns 70000 bytes with no LF | One `ERROR` (`MALFORMED`, `fatal` true) is sent to that player, then `on_disconnect` is called with cause `"FRAMING"`. The socket is closed |
-| C6 | A `DISCONNECT` message is handled, and then EOF arrives | `fsm_disconnect` is called exactly once |
-| C7 | `sendall()` raises `BrokenPipeError` while sending to a player | `send_to` does not raise. `on_disconnect` is called for that recipient with cause `"SEND_FAILED"` |
-| C8 | `send_to` on an object that has only `sendall()` | Exactly one framed message is written (it ends in LF) |
+| C5 | `recv()` returns 70000 bytes with no LF | One `ERROR` (`MALFORMED`, `fatal` true) is queued for that player, then `on_disconnect` is called with cause `"FRAMING"`. `CLOSE` is queued behind the `ERROR` and the socket is closed |
+| C6 | A `DISCONNECT` message is handled, and then EOF arrives | `fsm_disconnect` is called exactly once, and `CLOSE` is queued for that connection |
+| C7 | A message is queued for a player and `writer_loop` runs with a socket whose `sendall()` raises `BrokenPipeError`, and again with a plain `OSError` | `send_to` does not raise. `on_disconnect` is called for that recipient with cause `"SEND_FAILED"`, and `writer_loop` returns |
+| C8 | `send_to` queues one message, then `CLOSE`, and `writer_loop` runs with an object that has only `sendall()` | Exactly one framed message is written (it ends in LF), and `on_disconnect` is not called |
 | C9 | `recv()` returns `b""` straight away | `serve_client` returns without calling `recv()` again |
+| C10 | A player's queue is full when `send_to` is called. Separately, `cause` is `"BACKPRESSURE"` and the reader sees EOF | `send_to` does not block or raise, sets `cause` to `"BACKPRESSURE"`, calls `kill()` once and does not call `on_disconnect`. The reader's `on_disconnect` then uses the cause `"BACKPRESSURE"` |
+| C11 | `close_connection` on a player with a queued message, once with a writer that has finished and once with a writer that is still alive after `join` | `CLOSE` is queued behind the message, `join` is given `CLOSE_GRACE`, the socket is closed, and `kill()` is called only in the second case |
+| C12 | `handle_line` raises an unexpected exception (not a socket error) | `on_disconnect` is called once with cause `"ERROR"`, `CLOSE` is queued, the socket is closed, and the exception propagates out of `serve_client` |
+| C13 | A line is handled by the real `handle_line` | `parse_message` runs while `state_lock` is not held, and `fsm_handle` runs while it is held. The lock is released afterwards, even if `fsm_handle` raises. A line from a player already marked departed is dropped without calling `fsm_handle` |
+| C14 | `fsm_handle` returns messages for `P1` and `P2` from one `dispatch` call, with `seated` set to `"P1"` | Every message is queued with the same timestamp, in the order returned, and `send_to` is called with the lock held. The sender's seat is recorded, it leaves the registry of unseated connections, and its socket timeout is set to `None` |
+| C15 | `recv()` raises a plain `OSError` (for example host unreachable) | `on_disconnect` is called with cause `"OS_ERROR"`. `CLOSE` is queued and the socket is closed |
+| C16 | `on_disconnect` raises while `serve_client` is ending the connection | `CLOSE` is still queued and the socket is still closed, and the exception propagates |
 
 ## 6. Review checklist
 
@@ -408,18 +429,27 @@ Apply this to the result of every prompt before accepting it.
 4. Every handler in `fsm.py` cites a transition number, and each transition from 1 to 23 is cited at least once.
 5. No game rule was invented. Anything the documents leave open (damage, healing, regeneration, enemy behavior) is a function that raises `NotImplementedError`.
 6. The AI's reply lists the tests it ran, any deviation, any open question, and the sections it used. Each open question is answered by the student. If the answer changes the design, the document is updated first and the prompt is run again.
+7. Sending and locking follow `concurrency_design.md`. These commands print what is described:
+
+   ```bash
+   grep -n "sendall" *.py                              # only inside writer_loop
+   grep -nE "state_lock\.(acquire|release)" *.py        # nothing: the lock is only used as `with state_lock:`
+   grep -nE "threading\.(Lock|RLock|Thread)\(" *.py      # one Lock, and Thread only for the accept, reader and writer threads
+   ```
+
+   Read every `with state_lock:` block. It must contain no `recv`, `sendall`, `sleep`, `join` or `.put(` (only `put_nowait`), and no call to `on_disconnect`.
 
 ## 7. Verification status and run log
 
 **Checked so far.** The vectors were run against the reference code in the blueprint and against a small reference parser written from the blueprint tables. None of that code was produced by these prompts.
 
-- F1 to F10, S1 to S7, C1 to C5 and C7 to C9: against `read_lines`, `encode`, `serve_client` and `send_to` from blueprint sections 2.2 and 6.4. All pass.
+- F1 to F10, S1 to S7, C1 to C5, C7 to C12, C15 and C16: against `read_lines`, `encode`, `serve_client`, `send_to`, `writer_loop` and `close_connection` from blueprint sections 2.2 and 6.4. All pass.
 - S8, P1 to P26 and Q1 to Q14: against a throwaway parser written from the tables in blueprint sections 3 and 4 (S8 also uses the blueprint's `encode`). S8 uses all 19 message samples in the blueprint. All pass.
 - D1 to D7: the extraction logic works on the current blueprint (nine message types, six actions, five reasons, ten slots, nine stats, `MAX_LINE`, the alias rule).
 
-**Not checked yet.** C6 and the game-state vectors L1 to L21 need the Sprint 2 code. The prompts themselves have not been run: no Sprint 2 code has been generated.
+**Not checked yet.** C6, C13, C14 and the game-state vectors L1 to L22 need the Sprint 3 code (`handle_line`, `dispatch`, `depart`, `fsm_disconnect` and the FSM). The prompts themselves have not been run: no Sprint 3 code has been generated.
 
-**Run log.** Add one row for each prompt run in Sprint 2, including failed runs.
+**Run log.** Add one row for each prompt run in Sprint 3, including failed runs.
 
 | Date | Prompt | Test result | Where the AI deviated from the blueprint | What changed in the prompt or in `CLAUDE.md` |
 | --- | --- | --- | --- | --- |

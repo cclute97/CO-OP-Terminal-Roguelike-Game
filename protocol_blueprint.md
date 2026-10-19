@@ -5,7 +5,7 @@
 - **Encoding:** UTF-8 JSON, one message per line (newline-delimited).
 - **Authority:** The server is authoritative. Clients send choices. The server validates them, owns all game state and all randomness, and tells both clients the result.
 
-This document defines the wire format: how messages are delimited on the TCP byte stream, the schema of every message type, how invalid messages are answered, and how connections end. State names such as `WAITING_FOR_PLAYERS` and `PLAYER_TURN` refer to the FSM. On the wire, players are identified by the role strings `"P1"` and `"P2"` (Player 1 and Player 2 in the FSM document). The first client to connect is `"P1"`.
+This document defines the wire format: how messages are delimited on the TCP byte stream, the schema of every message type, how invalid messages are answered, and how connections end. State names such as `WAITING_FOR_PLAYERS` and `PLAYER_TURN` refer to the FSM. On the wire, players are identified by the role strings `"P1"` and `"P2"` (Player 1 and Player 2 in the FSM document). The first client to send a valid `CONNECT` is `"P1"`.
 
 ## 1. Message Summary
 
@@ -55,7 +55,7 @@ TCP delivers a continuous byte stream with no message boundaries. A single `recv
 - A message is one JSON object, serialised compactly (no pretty-printing, no spaces after `:` or `,`), encoded as UTF-8, and terminated by a single LF byte (`0x0A`, written `\n` in this document). Senders never use CRLF.
 - The LF is the only delimiter. JSON requires control characters inside strings to be escaped, so a newline inside a string is written as the two characters `\n` and a raw `0x0A` can never appear inside a message. In Python, `json.dumps(msg, separators=(",", ":"))` produces this form.
 - Receivers split the stream on the byte `0x0A` only, then decode each line.
-- Senders use `sendall()`, because `send()` may write only part of the data.
+- Senders use `sendall()`, in the connection's writer thread (section 6.4), because `send()` may write only part of the data.
 - There is no length field or other header. The message is exactly the bytes before the LF.
 - A message is at most `MAX_LINE = 65536` bytes, not counting the LF.
 
@@ -431,7 +431,7 @@ Responses:
 | --- | --- | --- |
 | `phase` | string | `"CLASS_SELECT"`, `"PATH"`, `"COMBAT"` or `"EVENT"`. Mirrors the server state and tells the client which screen to show |
 | `floor` | int | Current floor, starting at 1. It is 0 during `CLASS_SELECT` |
-| `final_floor` | int | The depth of the boss floor |
+| `final_floor` | int | The depth of the boss floor. It is 0 until the run is generated, which happens when the second class is picked |
 | `active_player` | Role or null | The only player whose `MOVE` the server accepts now. Null during `CLASS_SELECT` and while the enemies are about to act |
 | `round` | int or null | Combat round number, starting at 1 for each combat. Null outside combat |
 | `turn_order` | array of Role, or null | The two players in the order they act within a round (the enemies act after both). Fixed for the encounter; the player who did not choose the path acts first. Null outside combat |
@@ -585,8 +585,8 @@ Loot is assigned to a random player by the server. It needs no message of its ow
 | Payload key | Type | Description |
 | --- | --- | --- |
 | `outcome` | string | `"VICTORY"` (the boss was defeated), `"DEFEAT"` (both players were at 0 HP in the same combat) or `"ABORTED"` (a player left mid-run) |
-| `floor_reached` | int | The deepest floor the party reached |
-| `final_floor` | int | The depth of the boss floor |
+| `floor_reached` | int | The deepest floor the party reached. 0 if the run ended before it started |
+| `final_floor` | int | The depth of the boss floor. It is 0 until the run is generated, which happens when the second class is picked |
 | `message` | string | Human-readable summary |
 
 ```json
@@ -625,12 +625,14 @@ The server checks every complete line in this order and stops at the first failu
 | 6 | Turn: for `MOVE`, the sender is `active_player` | `OUT_OF_TURN` |
 | 7 | Legality: the request is allowed by the current game state (action allowed in this `phase`, ids offered or owned, ability and MP rules, target rules, slot rules, class pick rules) | `INVALID_MOVE` |
 
+A connection that has not been seated (it has not sent a valid `CONNECT` yet) is in no player state. The only `msg_type` values it may send are `CONNECT` and `DISCONNECT` (accepted in any state, section 4.9), and anything else fails step 5 with `UNEXPECTED_MESSAGE`. The one exception to step 5 is a `CONNECT` from a connection that has not been seated while both seats are taken: it is answered with `SERVER_FULL`.
+
 Steps 1 to 4 can be done by a schema validator that knows nothing about the game. Steps 5 to 7 need the game state. In the FSM diagram, a note covers the schema failures of steps 1 to 4 in every state, step 6 is `turn_check` and step 7 is `move_check`, and `lobby_check` and `class_check` apply step 7 to `CONNECT` and `PICK_CLASS`.
 
 | `reason` | Meaning | `fatal` |
 | --- | --- | --- |
 | `MALFORMED` | Fails steps 1 to 4: bad framing, bad JSON, bad envelope, or a payload that does not match the schema (including an unknown `action`) | false, except when `MAX_LINE` is exceeded |
-| `UNEXPECTED_MESSAGE` | Valid message, wrong state: for example `MOVE` during `CLASS_SELECT`, `PICK_CLASS` during `PLAYER_TURN`, or a second `CONNECT` | false |
+| `UNEXPECTED_MESSAGE` | Valid message, wrong state: for example `MOVE` during `CLASS_SELECT`, `PICK_CLASS` during `PLAYER_TURN`, a second `CONNECT`, or any message other than `CONNECT` or `DISCONNECT` from a connection that has not been seated | false |
 | `OUT_OF_TURN` | A `MOVE` from the player who is not `active_player`, including `EQUIP` and `UNEQUIP` | false |
 | `INVALID_MOVE` | Fails step 7: for example `USE_ABILITY` during `PATH`, an `ability_id` the sender does not have, not enough `mp`, a missing or dead target, a `path_id` that was not offered, an item the sender does not own, an `EQUIP` or `UNEQUIP` that would leave a worn item below its `min_phys_str`, `UNEQUIP` on an empty slot, an unknown `class_id`, or a second `PICK_CLASS` from the same player | false |
 | `SERVER_FULL` | A third client sent `CONNECT` while two players are seated | true |
@@ -661,49 +663,87 @@ A connection can also die without any FIN handshake. Every `recv()` and every se
 | Client process killed, or the connection is reset | RST | `ConnectionResetError` from `recv()` or a send. On Windows it may be `ConnectionAbortedError` | Departure |
 | Sending to a peer that already closed | The peer answers with RST | The first `sendall()` often succeeds. The next send or `recv()` raises `BrokenPipeError` or `ConnectionResetError` | Departure |
 | Power loss, cable pulled, link down | Nothing | Nothing arrives, then eventually `TimeoutError` or an error once TCP gives up | Departure |
+| Any other socket error, for example host or network unreachable | Possibly an ICMP error, or nothing | A plain `OSError` from `recv()` or a send | Departure |
 | Line longer than `MAX_LINE` | | `FramingError` | Departure, after a fatal `ERROR` |
 
-Dead-peer detection: enable `SO_KEEPALIVE` on every accepted socket so a silently dead connection eventually produces an error, and tune the idle time where the operating system allows. Do not set a short `recv()` timeout on a socket in `PLAYER_TURN`, because a human may take minutes to move. If a timeout is used, make it long and treat its `TimeoutError` as a departure. No application-level heartbeat message is defined.
+Dead-peer detection: enable `SO_KEEPALIVE` on every accepted socket, with the idle time, interval and probe count from section 7, so that a silently dead connection produces an error within about a minute instead of after the operating system default of about two hours. Do not set a short `recv()` timeout on a socket in `PLAYER_TURN`, because a human may take minutes to move. If a timeout is used, make it long and treat its `TimeoutError` as a departure. No application-level heartbeat message is defined.
 
 ### 6.4 Server receive loop and sends
 
-```python
-import socket
+Each connection has two threads: a reader thread that runs `serve_client` (blocking `recv()` through `read_lines`) and a writer thread that runs `writer_loop`. The threading model is in `concurrency_design.md`; this section is the reference code for the socket handling. The `player` argument is the connection object. It has `sock`, `outq` (a `queue.Queue` of encoded messages with `maxsize=MAX_OUTQ`), `cause` (normally `None`), `writer` (the writer thread) and a `kill()` method that calls `sock.shutdown(socket.SHUT_RDWR)` and ignores `OSError` (for example when the socket is already closed). `kill()` does not block, takes no lock, and wakes both threads of that connection.
 
-def serve_client(sock, player):
+```python
+import queue
+
+MAX_OUTQ = 64                       # queued messages per connection
+CLOSE_GRACE = 2.0                   # seconds a closing connection gets to flush its last message
+CLOSE = object()                    # sentinel: send everything queued before it, then close
+
+
+def serve_client(sock, player):     # runs in the connection's reader thread
+    cause = "ERROR"                 # stays "ERROR" only if an unexpected exception escapes
     try:
         for line in read_lines(sock):
             handle_line(player, line)           # sections 4 and 5; may call send_to()
-        on_disconnect(player, cause="EOF")      # the loop ended because recv() returned b""
+        cause = "EOF"                           # the loop ended because recv() returned b""
     except (ConnectionResetError, ConnectionAbortedError):
-        on_disconnect(player, cause="RST")
+        cause = "RST"
     except BrokenPipeError:
-        on_disconnect(player, cause="BROKEN_PIPE")
+        cause = "BROKEN_PIPE"
     except TimeoutError:
-        on_disconnect(player, cause="TIMEOUT")
+        cause = "TIMEOUT"
+    except OSError:
+        cause = "OS_ERROR"                      # any other socket error, for example host unreachable
     except FramingError:
-        try:
-            send_to(player, "ERROR", {"reason": "MALFORMED", "detail": "Message too long.", "fatal": True})
-        except OSError:
-            pass
-        on_disconnect(player, cause="FRAMING")
+        cause = "FRAMING"
+        send_to(player, "ERROR", {"reason": "MALFORMED", "detail": "Message too long.", "fatal": True})
     finally:
-        sock.close()
+        try:
+            on_disconnect(player, player.cause or cause)
+        finally:
+            close_connection(player)
 
 
-def send_to(player, msg_type, payload):
+def send_to(player, msg_type, payload, timestamp=None):
+    """Queue one message for the player. Never blocks. Network failures never raise."""
     try:
-        player.sock.sendall(encode(msg_type, payload))
-    except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError, TimeoutError):
-        on_disconnect(player, cause="SEND_FAILED")
+        player.outq.put_nowait(encode(msg_type, payload, timestamp))
+    except queue.Full:
+        player.cause = "BACKPRESSURE"
+        player.kill()
+
+
+def writer_loop(player):            # runs in the connection's writer thread
+    while True:
+        data = player.outq.get()
+        if data is CLOSE:
+            break
+        try:
+            player.sock.sendall(data)
+        except OSError:             # includes ConnectionResetError, ConnectionAbortedError, BrokenPipeError and TimeoutError
+            on_disconnect(player, cause=player.cause or "SEND_FAILED")
+            break
+    player.kill()
+
+
+def close_connection(player):
+    try:
+        player.outq.put_nowait(CLOSE)
+    except queue.Full:
+        player.kill()
+    player.writer.join(timeout=CLOSE_GRACE)     # let the last queued message go out
+    if player.writer.is_alive():                # the writer is stuck sending to a stalled peer
+        player.kill()
+    player.sock.close()
 ```
 
 Notes:
 
-- Every send goes through `send_to`, so a failure is charged to the recipient. If one thread is broadcasting a `STATE_UPDATE` and the other player's socket is dead, it is the other player who is marked as disconnected, not the player whose message is being processed.
-- `on_disconnect` must be idempotent. One departure can produce several signals (a `DISCONNECT` message followed by EOF, or a failed send followed by a reset), and only the first may trigger the FSM transition (the "client disconnected" events in `fsm_specification.md`).
-- `finally: sock.close()` releases the socket on every path.
-- Clients need the same discipline. After `GAME_OVER` the server closes its sockets, so EOF is normal at that point. EOF or a socket exception before `GAME_OVER` means the connection was lost.
+- Every send goes through `send_to`, which only queues the whole encoded line. The connection's writer thread is the only thread that calls `sendall()` on its socket, so messages never interleave and a stalled peer blocks only its own writer. `send_to` never blocks, so it is safe to call while the game-state lock is held.
+- A send failure is charged to the recipient: the recipient's own writer thread sees it and reports `SEND_FAILED`. If one thread is broadcasting a `STATE_UPDATE` and the other player's socket is dead, it is the other player who is marked as disconnected, not the player whose message is being processed. A full queue sets `cause` to `BACKPRESSURE` and calls `kill()`. Whichever thread then notices the dead socket reports that cause.
+- `on_disconnect` must be idempotent. One departure can produce several signals (a `DISCONNECT` message followed by EOF, or a failed send followed by a reset), and only the first may trigger the FSM transition (the "client disconnected" events in `fsm_specification.md`). It takes the game-state lock, so it must never be called by code that already holds that lock. A `DISCONNECT` message is handled while the lock is held, by the same departure logic without taking the lock again (`concurrency_design.md` section 2). Once a connection is marked departed, anything it still sends is ignored.
+- `finally` reports the end of the connection exactly once per exit path and then closes it, even if reporting it raises. `close_connection` queues `CLOSE` behind any queued messages and gives the writer `CLOSE_GRACE` seconds to send them, so a fatal `ERROR` or the final `GAME_OVER` is not lost. The cause `"ERROR"` is reported only when an unexpected exception escapes the loop, and that exception then propagates.
+- Clients need the same discipline. After `GAME_OVER` the server closes its sockets, so EOF is normal at that point. EOF or a socket exception before `GAME_OVER` means the connection was lost. After `GAME_OVER` or a fatal `ERROR`, a client sends nothing more and just closes its socket: data that reaches a server socket that is already closing makes the server's TCP stack answer with an RST, and on some operating systems an RST makes the client lose data it has not read yet.
 
 ## 7. Constants and Assumptions
 
@@ -712,6 +752,11 @@ Notes:
 | `MAX_LINE` | 65536 bytes per message, not counting the LF |
 | `recv()` size | 4096 bytes (any size works) |
 | Alias | 1 to 16 characters from `A-Z`, `a-z`, `0-9`, `_` |
+| `MAX_OUTQ` | 64 queued messages per connection. Server limit, see `concurrency_design.md` |
+| `CLOSE_GRACE` | 2 seconds for a closing connection to flush its last message |
+| `KEEPALIVE` | On, idle 30 seconds, interval 10 seconds, 3 probes, where the operating system allows it. A dead peer is then detected in about 60 seconds |
+| `UNSEATED_TIMEOUT` | 30 seconds for a new connection to send a valid `CONNECT`. Removed once the player is seated. A client typing by hand, for example in `telnet`, must send `CONNECT` within this time |
+| `MAX_UNSEATED` | 8 connections that have not yet sent a valid `CONNECT`. Beyond that, new connections are closed without an `ERROR` |
 
 - The port is a command-line argument and is not fixed by the protocol.
 - There is no protocol version field.
@@ -720,3 +765,5 @@ Notes:
 - HP and MP regenerate outside combat. The rules for it are not defined yet.
 - Equipping an item into an occupied slot returns the old item to `inventory`.
 - Starting items go to `inventory` when the run is initialised. They are not worn automatically.
+- The `cause` passed to `on_disconnect` is for logging and never appears on the wire. The values are `EOF`, `DISCONNECT`, `RST`, `BROKEN_PIPE`, `TIMEOUT`, `OS_ERROR`, `FRAMING`, `SEND_FAILED`, `BACKPRESSURE` (a connection's output queue was full) and `ERROR` (a handler raised an unexpected exception).
+- `TCP_NODELAY` is set on every socket, on the server and in the clients. Messages are small and each should go out at once, so waiting to combine them (Nagle's algorithm) would only add delay.
