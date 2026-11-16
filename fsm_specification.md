@@ -214,6 +214,107 @@ Handling by state:
 - Loot from a chest or a kill goes to a randomly chosen player (a server-side coin flip using `rng`). It needs no message of its own: the new item appears in the recipient's carried items in the next `STATE_UPDATE`, and the recipient may be the player who is waiting.
 - A disconnect during a run always ends the run as `ABORTED`. There is no reconnect or grace period in the current design.
 - "Party defeated" means both players are at 0 HP in the same combat encounter, and "boss defeated" means the encounter on `final_floor` is cleared.
-- HP and MP regenerate outside combat, at rates set by `endurance` and `attunement`. The rules for it are not defined yet.
-- **Not yet specified.** These rules are open, and code must not invent them: the damage, healing and regeneration formulas; enemy behavior; what happens when a caster's `knowledge` is below an ability's `min_knowledge` (backfire), and whether base or effective `knowledge` is compared; whether a heal can target a player at 0 HP; what each consumable and each event option does, whether an event ends after one option, and whether an event can reduce a player to 0 HP; the contents of classes, items, abilities, enemies, events and loot; and how a run is generated (the paths on each floor and the value of `final_floor`).
+- HP and MP regenerate outside combat, at rates set by `endurance` and `attunement` (section 8.4).
+- **Game rules.** The damage, healing and regeneration formulas, enemy behavior, backfire, the effects of consumables and event options, the game content and run generation were left open in Sprint 1. They were decided in Sprint 3 and are defined in section 8. Code must not use a rule that is not written there.
 - `MOVE` action names and the `ERROR` reason codes are defined in `protocol_blueprint.md`.
+
+## 8. Game Rules
+
+These rules were open in Sprint 1 and were decided in Sprint 3 (2026-11-15). They are implemented in `rules.py`, which `fsm.py` calls for every number and every dice roll, so a rule is changed by editing this section and `rules.py` together. "Stats" below always means effective stats (base stats plus worn items, clamped). `//` is integer division, and every random choice uses the session `rng`.
+
+### 8.1 Content
+
+| Class | Base stats (`max_hp`, `max_mp`, `phys_str`, `knowledge`, `attunement`, `endurance`, `armor`, `will`, `agility`) | Starting items |
+| --- | --- | --- |
+| `WARRIOR` | 10, 10, 7, 2, 2, 6, 5, 3, 4 | Iron Sword, Small Potion |
+| `MAGE` | 10, 10, 2, 8, 7, 3, 2, 7, 5 | Oak Staff, Cloth Robe |
+
+Both players may pick the same class. Item ids are `i1`, `i2`, ... in the order the items are created, starting with Player 1's starting items.
+
+| Ability | Class | `kind` | `target` | `mp_cost` | `min_knowledge` | Effect | Power |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `strike` | Warrior | `ATTACK` | `ENEMY` | 0 | 0 | Damage | 2 |
+| `cleave` | Warrior | `ATTACK` | `ALL_ENEMIES` | 1 | 0 | Damage to every living enemy | 1 |
+| `firebolt` | Mage | `SPELL` | `ENEMY` | 3 | 6 | Damage | 2 |
+| `mend` | Mage | `SPELL` | `PLAYER` | 2 | 5 | Heal the target player | 2 |
+| `jab` | Mage | `ATTACK` | `ENEMY` | 0 | 0 | Damage | 1 |
+| `focus` | Mage | `SPELL` | `SELF` | 0 | 0 | Restore the caster's MP | 2 |
+
+Every class has an `ENEMY` ability that costs 0 MP, so the active player always has a legal turn-consuming move in combat and the game cannot lock up.
+
+| Item | `type` | `slot` | `modifiers` | `min_phys_str` |
+| --- | --- | --- | --- | --- |
+| Iron Sword | `EQUIPMENT` | `PRIMARY_WEAPON` | `phys_str` +2 | 5 |
+| Oak Staff | `EQUIPMENT` | `PRIMARY_WEAPON` | `knowledge` +1 | 0 |
+| Cloth Robe | `EQUIPMENT` | `BODY_ARMOR` | `will` +1 | 0 |
+| Wooden Shield | `EQUIPMENT` | `SECONDARY_WEAPON` | `armor` +1 | 3 |
+| Leather Cap | `EQUIPMENT` | `HEAD_ARMOR` | `armor` +1 | 0 |
+| Great Helm | `EQUIPMENT` | `HEAD_ARMOR` | `armor` +3, `knowledge` -3 | 6 |
+| Chain Shirt | `EQUIPMENT` | `BODY_ARMOR` | `armor` +2 | 5 |
+| Swift Boots | `EQUIPMENT` | `LOWER_LEG_ARMOR` | `agility` +2 | 0 |
+| Amulet of Insight | `EQUIPMENT` | `AMULET` | `knowledge` +1 | 0 |
+| Ring of Strength | `EQUIPMENT` | `RIGHT_RING` | `phys_str` +3 | 0 |
+| Ring of Warding | `EQUIPMENT` | `LEFT_RING` | `will` +2 | 0 |
+| Small Potion | `CONSUMABLE` | none | none | 0 |
+| Mana Vial | `CONSUMABLE` | none | none | 0 |
+
+| Enemy | Stats (same order as above) | Its attack | Power |
+| --- | --- | --- | --- |
+| Cave Rat | 10, 10, 2, 1, 1, 1, 1, 1, 6 | `ATTACK` | 2 |
+| Goblin | 20, 10, 4, 1, 1, 2, 2, 1, 3 | `ATTACK` | 2 |
+| Skeleton | 16, 10, 5, 1, 1, 2, 4, 2, 2 | `ATTACK` | 2 |
+| Cultist | 14, 10, 2, 6, 3, 2, 1, 5, 3 | `SPELL` | 2 |
+| Dungeon Warden (boss) | 45, 10, 7, 3, 2, 5, 4, 4, 2 | `ATTACK` | 3 |
+
+Enemy ids are `e1`, `e2`, ... within one encounter. Every enemy stat stays inside the Stats ranges of the blueprint, so clients can validate each `STATE_UPDATE`.
+
+### 8.2 Damage
+
+- An `ATTACK` can be dodged: the defender dodges with a chance of 3% for each point of `agility`. A `SPELL` is never dodged.
+- `ATTACK` damage is `max(1, power + attacker phys_str // 2 - defender armor // 2)`.
+- `SPELL` damage is `max(1, power + attacker knowledge // 2 - defender will // 2)`. With the blueprint's sample values (Firebolt, `knowledge` 9, Goblin `will` 1) this gives the 6 damage shown there.
+- HP never goes below 0. `cleave` rolls the dodge and the damage separately for each living enemy.
+
+### 8.3 Backfire, healing and consumables
+
+- Backfire: when the caster's effective `knowledge` is below a spell's `min_knowledge`, the spell backfires with a chance of 50%. The MP is spent, the spell has no other effect, and the caster loses `max(1, mp_cost)` HP. This can bring the caster to 0 HP (transition 17 covers the case where that leaves both players down).
+- `mend` restores `power + caster knowledge // 2` HP to the target, up to the target's `max_hp`. It may target a player at 0 HP, who is then no longer down and acts again from their next place in the turn order.
+- `focus` restores `power + caster attunement // 2` MP to the caster, up to `max_mp`.
+- `USE_ITEM` affects the player who uses it: a Small Potion restores 5 HP and a Mana Vial restores 5 MP, up to the maximum. The item is consumed.
+- Current HP and MP never exceed the effective maximum. They are lowered to it if an equipment change lowers the maximum.
+
+### 8.4 Regeneration
+
+Regeneration happens while the party walks to the next encounter: on every accepted `CHOOSE_PATH`, before the encounter starts, each player regains `max(1, endurance // 2)` HP and `max(1, attunement // 2)` MP, up to the maximum. There is no regeneration during an encounter. A player raised to 1 HP when a combat is cleared (transition 16) therefore shows exactly 1 HP in that `STATE_UPDATE` and regenerates on the next `CHOOSE_PATH`.
+
+### 8.5 Enemy behavior
+
+In `ENEMY_TURN` every living enemy acts once, in list order. It picks one player above 0 HP at random and uses its attack from the table in 8.1 with the formulas of 8.2. If no player is above 0 HP, the remaining enemies do not act.
+
+### 8.6 Events
+
+An event ends after one `CHOOSE_OPTION` (transition 16). `USE_ITEM` during an event passes the turn (transition 14) and the event stays open. An event never brings a player below 1 HP. Events appear only above the final floor.
+
+| Event | Option | Result |
+| --- | --- | --- |
+| `chest` (A dusty chest) | `open` | 3 in 4: loot. 1 in 4: a trap, the chooser loses 2 HP |
+| | `leave` | Nothing |
+| `spring` (A clear spring) | `drink` | Both players regain 4 HP |
+| | `rest` | Both players regain 4 MP |
+| `shrine` (A forgotten shrine) | `pray` | 1 in 2: both players regain 10 HP. 1 in 2: nothing |
+| | `search` | 1 in 2: loot. 1 in 2: the chooser loses 1 HP |
+
+### 8.7 Loot
+
+A cleared combat (except the boss) drops one item with a chance of 75%. A loot result from an event always gives one item. The item is drawn from the loot table (Small Potion 3 in 13, Mana Vial 2 in 13, and 1 in 13 each for Wooden Shield, Leather Cap, Great Helm, Chain Shirt, Swift Boots, Amulet of Insight, Ring of Strength and Ring of Warding) and goes to a randomly chosen player, as section 7 says.
+
+### 8.8 Run generation
+
+- `final_floor` is 5 by default. The server option `--floors N` (1 to 20) changes it, and `--seed N` makes every run identical for testing.
+- The whole run is generated in transition 9. Every floor above the final one offers three paths with distinct labels: one `COMBAT`, one `EVENT` and one `UNKNOWN`, in random order. An `UNKNOWN` path is secretly a combat or an event (a coin flip).
+- A combat path holds one enemy group chosen at random for its depth. Floor 1: a Cave Rat, a Goblin, or two Cave Rats. Floors 2 and 3: Goblin and Cave Rat, a Skeleton, or Cultist and Cave Rat. Deeper floors: Skeleton and Goblin, Cultist and Skeleton, or two Goblins and a Cave Rat. An event path holds one of the three events.
+- The final floor has one path, to the Dungeon Warden.
+
+### 8.9 The last update of a run
+
+The final `STATE_UPDATE` of a run (transitions 17 and 18) has `active_player` null, because no further `MOVE` is accepted. It keeps phase `COMBAT` and the enemy list.

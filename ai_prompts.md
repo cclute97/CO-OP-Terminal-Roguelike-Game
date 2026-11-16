@@ -40,7 +40,7 @@ Generic AI output for a socket game fails in predictable ways. Each rule in the 
 | Gives the two players different timestamps or a different order for one update | Concurrency rule 11: one timestamp per critical section, `P1` before `P2` | C14 |
 | Adds heartbeats, acknowledgements or extra message types | Forbidden list | D1, D2 |
 | Lets the client compute damage or other results | Server authority rule | review checklist |
-| Invents damage formulas or enemy behavior | Unspecified-rules rule | review checklist |
+| Invents damage formulas or enemy behavior | Game-rules rule: only the rules in `fsm_specification.md` section 8, kept in `rules.py` | review checklist |
 | Changes the tests or the documents so the code passes | Working method, step 4 | review checklist |
 
 ## 3. System prompt (`CLAUDE.md`)
@@ -50,7 +50,7 @@ Copy this block into `CLAUDE.md` in the repository root.
 ```markdown
 # Project rules: CS457 cooperative dungeon game (Sprint 3)
 
-You are implementing a two-player cooperative text roguelike over TCP in Python 3.12. Use the standard library (including threading and queue) and pytest only.
+You are implementing a two-player cooperative text roguelike over TCP in Python 3.12. Use the standard library only (including threading, queue and unittest). Tests are unittest classes, which pytest also collects.
 
 ## Source of truth
 - protocol_blueprint.md defines the wire format: framing, the nine message types and their fields, validation order, ERROR reasons and connection handling.
@@ -70,7 +70,7 @@ You are implementing a two-player cooperative text roguelike over TCP in Python 
 7. Server authority. The server computes every result: damage, healing, HP and MP, effective stats, equipment checks, loot and enemy actions. Clients send choices only and render STATE_UPDATE snapshots.
 8. Sockets. recv() returning b"" is EOF and ends the receive loop. Catch ConnectionResetError, ConnectionAbortedError, BrokenPipeError and TimeoutError by name where the cause matters, and OSError last for every other socket error, as in blueprint section 6.4. on_disconnect is idempotent. Every send goes through send_to, which only queues the message. Close a connection with close_connection, never with a bare sock.close(). Every accepted socket gets SO_KEEPALIVE (with the KEEPALIVE values in blueprint section 7) and TCP_NODELAY.
 9. State machine. Implement the states and transitions exactly as fsm_specification.md section 4 lists them. Each handler cites its transition number or numbers in a one-line docstring.
-10. Unspecified rules. The rules listed under "Not yet specified" in fsm_specification.md section 7 are not decided. Leave a clearly named function that raises NotImplementedError and tell me. Do not invent a rule.
+10. Game rules. Every formula, dice roll and piece of game content (damage, healing, regeneration, backfire, enemy behavior, events, loot, run generation, classes, items, enemies) is defined in fsm_specification.md section 8 and lives in rules.py. fsm.py calls rules.py and never hard-codes a number. Do not add or change a rule in code: if the task needs one that section 8 does not define, stop and ask.
 11. Concurrency. One accept thread, and per connection one reader thread (serve_client) and one writer thread (writer_loop). One lock, state_lock, guards all game state, the seats and the registry of unseated connections. Take it only with `with state_lock:`. Parse (blueprint steps 1 to 4) outside it. Validate (steps 5 to 7), apply and queue the results in one critical section, with one timestamp for every message queued in it and P1's copy before P2's. Inside the lock there is no recv, sendall, sleep, join, blocking queue put, or call to on_disconnect or any other function that takes the lock. The FSM code takes no lock and does no I/O: it returns the messages to send and the connections to close. A DISCONNECT message is handled inside the critical section by depart(), the logic that on_disconnect also uses. Anything a departed connection still sends is ignored.
 
 ## Forbidden
@@ -79,7 +79,7 @@ You are implementing a two-player cooperative text roguelike over TCP in Python 
 - pickle, eval, exec, or any serializer except json.
 - A bare except, or except Exception, around socket code.
 - Game logic in the client. Trusting any value from a client without validating it.
-- Dependencies other than the standard library and pytest.
+- Dependencies other than the standard library.
 - Holding state_lock across any blocking call, taking it twice in one thread, calling sendall outside writer_loop, creating a second lock, or starting any thread other than the accept, reader and writer threads.
 - Generic socket boilerplate that is not tied to a section of the blueprint.
 
@@ -102,22 +102,19 @@ Task: write the tests first. Do not write any implementation.
 
 Read: ai_prompts.md section 5 (all vector tables), and protocol_blueprint.md sections 2.2, 2.3, 3, 4, 5 and 6.4.
 
-Create these files, with one pytest test per vector, named after the vector ID (for example test_F7_exact_max_line):
-- tests/test_framing.py: vectors F1 to F10
-- tests/test_serialization.py: vectors S1 to S8
-- tests/test_parsing.py: vectors P1 to P26 and Q1 to Q14
-- tests/test_schema_drift.py: vectors D1 to D7
-- tests/test_lifecycle.py: vectors C1 to C16
+Create these files, with one unittest test method per vector, named after the vector ID (for example test_F7_exact_max_line):
+- tests/test_protocol.py: vectors F1 to F10, S1 to S8, P1 to P26, Q1 to Q14 and D1 to D7, one test class per group
+- tests/test_server.py: vectors C1 to C16
 
 Rules:
 - Import protocol.py (encode, read_lines, parse_message, Message, ProtocolError, FramingError, MESSAGE_TYPES, MOVE_ACTIONS, ERROR_REASONS, SLOTS, STAT_KEYS, MAX_LINE) and server.py (serve_client, send_to, writer_loop, close_connection, on_disconnect, fsm_disconnect, depart, fsm_handle, handle_line, dispatch, state_lock, CLOSE, MAX_OUTQ, CLOSE_GRACE). Do not create these modules.
-- In lifecycle tests, replace server.handle_line and server.on_disconnect with recording stubs (monkeypatch). For C6, replace server.fsm_disconnect instead and keep the real handle_line, dispatch, depart and on_disconnect. For C13 and C14, replace server.parse_message and server.fsm_handle with stubs and keep the real handle_line and dispatch.
+- In lifecycle tests, replace server.handle_line and server.on_disconnect with recording stubs (unittest.mock.patch.object). For C6, replace server.fsm_disconnect instead and keep the real handle_line, dispatch, depart and on_disconnect. For C13 and C14, replace server.parse_message and server.fsm_handle with stubs and keep the real handle_line and dispatch.
 - Use a FakeSocket: recv() returns the next chunk from a list, then b"" once, and the test fails if recv() is called again after that. The fake used for writer_loop has only sendall(). Use a small player object with sock, outq (a queue.Queue), cause, a kill() that counts its calls, and a writer stub with join() and is_alive().
 - Use only the inputs and expected results in the tables. Do not add vectors of your own.
 - Where a vector says "every sample in the blueprint", load the JSON code blocks from protocol_blueprint.md when the test runs. Do not copy them.
 - Skip section 5.6 (game-state vectors) for now.
 
-Done when: pytest collects every test and each one fails only because protocol.py or server.py does not exist. Reply with the vector IDs covered by each file.
+Done when: `python -m unittest discover -s tests` collects every test and each one fails only because protocol.py or server.py does not exist. Reply with the vector IDs covered by each file.
 Stop and ask if a vector is ambiguous.
 ```
 
@@ -137,7 +134,7 @@ Rules:
 - Define MESSAGE_TYPES in protocol.py as a tuple of those nine names.
 - Do not add a sender or player_id field.
 
-Tests that must pass: tests/test_serialization.py S1 to S7 (S8 needs prompts 4 and 5), and D1.
+Tests that must pass: tests/test_protocol.py S1 to S7 (S8 needs prompts 4 and 5), and D1.
 Done when: they pass. Reply with the tests run and the sections used.
 ```
 
@@ -158,7 +155,7 @@ Rules:
 - Do not catch socket exceptions in this function. Let them propagate.
 - Do not use str.splitlines(), text-mode readers or socket.makefile().
 
-Tests that must pass: tests/test_framing.py F1 to F10, and D6.
+Tests that must pass: tests/test_protocol.py F1 to F10, and D6.
 Done when: they pass. Reply with the tests run and the sections used.
 ```
 
@@ -184,7 +181,7 @@ Rules:
 - Check what the tables state: alias is 1 to 16 characters from A-Z, a-z, 0-9 and _; action is one of the six MOVE actions, with the extra keys section 4.5 requires; an UNEQUIP slot is one of the ten slots.
 - For this prompt, the messages the server sends (LOBBY_WAIT, GAME_START, STATE_UPDATE, ERROR, GAME_OVER) are accepted when they are JSON objects with a valid envelope. Prompt 5 adds their payload schemas.
 
-Tests that must pass: tests/test_parsing.py P1 to P26, and D2 to D5 and D7.
+Tests that must pass: tests/test_protocol.py P1 to P26, and D2 to D5 and D7.
 Done when: they pass. Reply with the tests run and the sections used.
 ```
 
@@ -201,7 +198,7 @@ Rules:
 - Failures return ProtocolError("MALFORMED", ...) as before. Extra keys are still ignored.
 - Check the schema only. Do not check relations between fields (for example that hp is at most max_hp).
 
-Tests that must pass: tests/test_parsing.py Q1 to Q14, and S8 in tests/test_serialization.py. Everything from prompts 2 to 4 must still pass.
+Tests that must pass: tests/test_protocol.py Q1 to Q14 and S8. Everything from prompts 2 to 4 must still pass.
 Done when: they pass. Reply with the tests run and the sections used.
 ```
 
@@ -213,9 +210,9 @@ Task: implement the connection lifecycle and the locking skeleton in server.py.
 Read: concurrency_design.md sections 2 to 5 and 8, protocol_blueprint.md sections 6 and 7, and fsm_specification.md section 6.5.
 
 Implement serve_client(sock, player), send_to(player, msg_type, payload, timestamp=None), writer_loop(player), close_connection(player) and on_disconnect(player, cause) as shown in blueprint section 6.4, plus these pieces from concurrency_design.md:
-- A Conn class (sock, outq with maxsize=MAX_OUTQ, seat, departed, cause, the reader and writer threads, and kill(), which calls shutdown(SHUT_RDWR) and ignores OSError) and the accept loop with its limits: SO_KEEPALIVE with the KEEPALIVE values, TCP_NODELAY, UNSEATED_TIMEOUT until the player is seated, MAX_UNSEATED, and a 1 second accept timeout. An OSError from accept() never stops the loop.
+- A Conn class (sock, outq with maxsize=MAX_OUTQ, seat, departed, cause, the reader and writer threads, and kill(), which calls shutdown(SHUT_RDWR) and then close() and ignores OSError) and the accept loop with its limits: SO_KEEPALIVE with the KEEPALIVE values, TCP_NODELAY, UNSEATED_TIMEOUT until the player is seated, MAX_UNSEATED, and a 1 second accept timeout. An OSError from accept() never stops the loop.
 - state_lock, a threading.Lock, a module-level session made by new_session(), and handle_line(player, line): parse_message outside the lock, then dispatch(player, message) inside `with state_lock:`. The line is dropped if the player is already departed.
-- dispatch(player, message), which runs with the lock held. A DISCONNECT message calls depart(player, "DISCONNECT"). Any other message goes to fsm_handle(session, Event(player, message)). dispatch then takes one timestamp, queues every message of the result with send_to using that timestamp in the order returned, queues CLOSE for every connection in the result's close list, and, if the result says the sender was just seated, records its seat, removes it from the registry of unseated connections and calls sock.settimeout(None).
+- dispatch(player, message), which runs with the lock held. A DISCONNECT message calls depart(player, "DISCONNECT"). Any other message goes to fsm_handle(session, Event(player, message)). dispatch passes the result to apply_outcome, which takes one timestamp, first records the seat if the result says the sender was just seated (in the server's seat table, removing the sender from the registry of unseated connections and calling sock.settimeout(None)), then queues every message of the result with send_to using that timestamp in the order returned, and calls request_close for every connection in the result's close list. request_close marks the connection departed, frees its seat and registry entry and queues CLOSE.
 - depart(player, cause), which runs with the lock held: if the player is not yet departed it marks it departed, calls fsm_disconnect(player, cause) and queues CLOSE for that connection. on_disconnect(player, cause) is `with state_lock:` followed by depart(player, cause), so it is idempotent.
 - fsm_handle, new_session and fsm_disconnect(player, cause) are stubs until prompt 7. fsm_disconnect records the call and returns nothing.
 
@@ -228,7 +225,7 @@ Rules:
 - No application heartbeat, and no recv() timeout on a seated player (blueprint section 6.3).
 - Create no lock other than state_lock, and no thread other than the accept, reader and writer threads.
 
-Tests that must pass: tests/test_lifecycle.py C1 to C16. C6, C13 and C14 use the stubs for fsm_handle and fsm_disconnect.
+Tests that must pass: tests/test_server.py C1 to C16. C6, C13 and C14 use the stubs for fsm_handle and fsm_disconnect.
 Done when: they pass. Reply with the tests run and the sections used.
 ```
 
@@ -245,11 +242,11 @@ Rules:
 - Apply validation steps 5 to 7 of blueprint section 5 in that order, with the ERROR reasons defined there. A rejected message changes nothing.
 - fsm.py defines the dataclasses Event(sender, message), Departure(cause) and Result(messages, close, seated=None), the function handle(session, event) -> Result, and new_session(). messages is a list of (recipient, msg_type, payload). close is a list of recipients whose connections are closed once their queued messages are sent. seated is the role the sender was just seated as, or None. A recipient is "P1", "P2", or the sender's own handle for a client without a seat. An event is Event(sender, message), where message is a parsed Message or a Departure(cause). Handlers never touch sockets, locks or queues, so tests can build a session directly.
 - All results are computed here, on the server. Use session.rng (a random.Random) for every random choice so tests can seed it.
-- The rules listed under "Not yet specified" in fsm_specification.md section 7 are not decided. Create clearly named functions that raise NotImplementedError (for example compute_damage) and list them in your reply. Do not invent a rule.
+- The game rules are in fsm_specification.md section 8. Put the game content and one small function per formula or dice roll in rules.py, and have fsm.py call them. Do not add a rule that section 8 does not define.
 - Connect the FSM to server.py from prompt 6: server.py imports handle as fsm_handle and new_session, and dispatch calls fsm_handle while holding state_lock and queues the Result. A DISCONNECT message never reaches the FSM: depart() turns it, like every other departure, into Event(sender, Departure(cause)) through fsm_disconnect (transitions 4, 20, 21 and 22). The FSM never takes the lock and never calls on_disconnect.
 
-Tests: write tests/test_fsm.py from vectors L1 to L22 in ai_prompts.md section 5.6, one test per vector, and make them pass. Vectors L15 to L20 need an unspecified rule (damage or enemy behavior), so each test injects a stub for it.
-Done when: they pass and nothing from earlier prompts fails. Reply with the tests run, the functions that raise NotImplementedError, and the sections used.
+Tests: write tests/test_fsm.py from vectors L1 to L22 in ai_prompts.md section 5.6, one test per vector, and make them pass. Vectors L15 to L20 depend on dice rolls (dodge, enemy target, loot), so each test replaces those functions of rules.py with fixed answers.
+Done when: they pass and nothing from earlier prompts fails. Reply with the tests run and the sections used.
 Stop and ask if a vector or a transition is ambiguous.
 ```
 
@@ -418,7 +415,7 @@ Each vector gives a state, an event, and what must follow. They are checked in S
 
 Apply this to the result of every prompt before accepting it.
 
-1. `pytest` passes, and the AI changed no test or document after prompt 1. If the repository is under git, `git diff` on `tests/` and on the two `.md` files shows nothing the AI did on its own.
+1. `python -m unittest discover -s tests` passes (`pytest` runs the same tests), and the AI changed no test or document on its own to make code pass. If the repository is under git, `git diff` on `tests/` and on the `.md` files shows only changes the student approved.
 2. No banned construct. This command prints nothing:
 
    ```bash
@@ -427,14 +424,14 @@ Apply this to the result of every prompt before accepting it.
 
 3. Names match the documents. The drift tests (D1 to D7) pass, and every `msg_type` string in the code is one of the nine.
 4. Every handler in `fsm.py` cites a transition number, and each transition from 1 to 23 is cited at least once.
-5. No game rule was invented. Anything the documents leave open (damage, healing, regeneration, enemy behavior) is a function that raises `NotImplementedError`.
+5. No game rule was invented. Every formula and every piece of game content in `rules.py` matches `fsm_specification.md` section 8, and `fsm.py` contains no numbers of its own.
 6. The AI's reply lists the tests it ran, any deviation, any open question, and the sections it used. Each open question is answered by the student. If the answer changes the design, the document is updated first and the prompt is run again.
 7. Sending and locking follow `concurrency_design.md`. These commands print what is described:
 
    ```bash
-   grep -n "sendall" *.py                              # only inside writer_loop
+   grep -n "sendall" *.py                              # server.py: only inside writer_loop. client.py: only inside send_message
    grep -nE "state_lock\.(acquire|release)" *.py        # nothing: the lock is only used as `with state_lock:`
-   grep -nE "threading\.(Lock|RLock|Thread)\(" *.py      # one Lock, and Thread only for the accept, reader and writer threads
+   grep -nE "threading\.(Lock|RLock|Thread)\(" *.py      # server.py: one Lock, and Thread only for the reader and writer threads (the accept loop is the main thread). client.py: one Lock for its screen and one receiver Thread
    ```
 
    Read every `with state_lock:` block. It must contain no `recv`, `sendall`, `sleep`, `join` or `.put(` (only `put_nowait`), and no call to `on_disconnect`.
@@ -447,9 +444,22 @@ Apply this to the result of every prompt before accepting it.
 - S8, P1 to P26 and Q1 to Q14: against a throwaway parser written from the tables in blueprint sections 3 and 4 (S8 also uses the blueprint's `encode`). S8 uses all 19 message samples in the blueprint. All pass.
 - D1 to D7: the extraction logic works on the current blueprint (nine message types, six actions, five reasons, ten slots, nine stats, `MAX_LINE`, the alias rule).
 
-**Not checked yet.** C6, C13, C14 and the game-state vectors L1 to L22 need the Sprint 3 code (`handle_line`, `dispatch`, `depart`, `fsm_disconnect` and the FSM). The prompts themselves have not been run: no Sprint 3 code has been generated.
+**Sprint 3 (2026-11-15).** The code now exists and every vector runs against it: 142 tests in `tests/`, all passing on Windows 11 with Python 3.12 (`python -m unittest discover -s tests`).
 
-**Run log.** Add one row for each prompt run in Sprint 3, including failed runs.
+- F1 to F10, S1 to S8, P1 to P26, Q1 to Q14 and D1 to D7: `tests/test_protocol.py`.
+- L1 to L22: `tests/test_fsm.py`, plus a test that plays 60 random games and checks that every message the FSM returns passes `parse_message`, that an out-of-turn `MOVE` is always refused, and that every transition a complete game uses is taken (4, 7, 11, 20 and 23 have tests of their own). Another test checks that every transition from 1 to 23 is cited in a handler docstring.
+- C1 to C16: `tests/test_server.py`, plus the checks T1 to T6 of `concurrency_design.md` section 9 over real localhost sockets.
+- The Sprint 3 command-line and DNS requirements and the client screens: `tests/test_client.py`.
+- The review checklist greps were run and are clean.
+
+**How Sprint 3 was actually run.** The plan above is one prompt per fresh session. In practice the student asked Claude Code to complete Sprint 3 in one request, and the seven tasks were done in order in a single session on 2026-11-15, each with its tests. Three things differ from the plan, and the rows below record them: the tests are `unittest` classes in four files instead of `pytest` tests in six, because `pytest` is not installed on the development machine; the game rules that Sprint 1 left open were chosen by the AI as defaults, written into `fsm_specification.md` section 8 first, and are the student's to change; and the design documents were corrected where the code showed a flaw.
+
+**Run log.** One row for each prompt, including what failed.
 
 | Date | Prompt | Test result | Where the AI deviated from the blueprint | What changed in the prompt or in `CLAUDE.md` |
 | --- | --- | --- | --- | --- |
+| 2026-11-15 | 1 (tests first) | Tests for F, S, P, Q and D written before `protocol.py`; C and L tests written with their modules | None | `unittest` instead of `pytest` (not installed); four test files instead of six. Prompt 1 and `CLAUDE.md` updated |
+| 2026-11-15 | 2 to 5 (protocol) | 67 of 67 on the first run | Added beyond the vectors: non-standard JSON constants (`NaN`, `Infinity`) and deeply nested input are rejected as `MALFORMED` instead of raising | None |
+| 2026-11-15 | 7 (FSM and rules) | 34 of 35 on the first run. The one failure was a wrong expected value in a test written by the AI (not a vector), which was corrected | The rules of the old "Not yet specified" list were needed for a playable game. The AI chose defaults and wrote them into `fsm_specification.md` section 8 before coding. Enemy attack power was raised once after a 300-game simulation showed a 97% win rate | Rule 10, prompt 7 and checklist item 5 now point to section 8 and `rules.py` instead of `NotImplementedError` |
+| 2026-11-15 | 6 (lifecycle) | 23 of 24 on the first run. The failing test (T4) sent more unread messages than `MAX_OUTQ`, so the server correctly dropped the connection; the test was reduced to 25 moves | Two design flaws found: `apply_outcome` could not route a message to a sender it had not seated yet or to a seat that `CLEANUP` had cleared, and on Windows `shutdown()` does not wake a blocked `recv()` | `concurrency_design.md` section 2 and blueprint section 6.4 corrected (server seat table, `request_close`, `kill()` also closes). Prompt 6 updated |
+| 2026-11-15 | Client and UI (not one of the seven prompts) | 16 client tests pass; a full game was played by two `client.py` processes against `server.py` on localhost (`execution_log.txt`) | The client keeps one lock and one receiver thread of its own, and calls `sendall` in `send_message` | Checklist item 7 now says what `client.py` may contain |

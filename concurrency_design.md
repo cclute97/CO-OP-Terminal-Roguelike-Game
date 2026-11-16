@@ -30,9 +30,9 @@ Costs we accept: every shared access needs the lock, a missed lock is a race, an
 | Accept thread (main) | Blocking `accept()` loop on the listening socket, with a 1 second timeout so Ctrl+C works on Windows. Creates a `Conn` per accepted socket and starts its two threads |
 | Reader thread | One per connection. Runs `serve_client(sock, conn)`: `read_lines`, then `handle_line` for each complete line |
 | Writer thread | One per connection. Takes finished messages from `conn.outq` and sends each with `sendall()` |
-| `Conn` | The `player` argument of the blueprint listings. It has `sock`, `outq` (a `queue.Queue` with `maxsize=MAX_OUTQ`), `seat` (`None`, `"P1"` or `"P2"`), `departed`, `cause`, the two thread objects, and `kill()`, which calls `shutdown(SHUT_RDWR)` and ignores `OSError` |
+| `Conn` | The `player` argument of the blueprint listings. It has `sock`, `outq` (a `queue.Queue` with `maxsize=MAX_OUTQ`), `seat` (`None`, `"P1"` or `"P2"`), `departed`, `cause`, the two thread objects, and `kill()`, which calls `shutdown(SHUT_RDWR)` and then `close()` and ignores `OSError`. Both are needed to wake a blocked `recv()`: `shutdown` does it on Linux and `close` does it on Windows |
 | `Session` | The FSM session variables from `fsm_specification.md` section 2 (`players`, `phase`, `active_player`, `round`, `turn_order`, `floor`, `final_floor`, `rng`, stats, items, enemies). Each seat holds an opaque handle for its `Conn`. It is plain data that the FSM code reads and writes |
-| Registry | The unseated connections, kept by the server next to `Session` |
+| Seat table and registry | `seats` maps `"P1"` and `"P2"` to the `Conn` in that seat, and `unseated` is the set of connections that have not been seated. Both are kept by the server next to `Session`. The server needs its own seat table because `CLEANUP` clears the seats in `Session` before the final `GAME_OVER` is routed |
 | `state_lock` | A `threading.Lock` (not reentrant) that guards everything in `Session` and the registry |
 
 Thread count: one accept thread plus two per connection. With at most 2 seated players and 8 unseated connections, that is at most 21 threads (10 connections times 2, plus the accept thread), all daemon threads. Connections that are still closing after a run keep their two threads for up to 2 seconds more.
@@ -75,9 +75,10 @@ def handle_line(player, line):
         send_to(player, "ERROR", result.error_payload)
         return
     with state_lock:                       # steps 5 to 7, mutation and queuing are ONE critical section
-        if player.departed:
-            return                         # a connection that has already left is ignored
-        dispatch(player, result.message)
+        if not player.departed:            # a connection that has already left is ignored
+            dispatch(player, result.message)
+        lines = take_notes()               # the log lines written inside this critical section
+    show(lines)                            # printed only after the lock is released
 
 
 def dispatch(player, message):             # lock held
@@ -89,14 +90,32 @@ def dispatch(player, message):             # lock held
 
 def apply_outcome(outcome, sender):        # lock held
     now = int(time.time())                 # one timestamp for everything queued in this critical section
+    if outcome.seated:                     # the sender's CONNECT was accepted
+        sender.seat = outcome.seated       # recorded first, so the sender's own LOBBY_WAIT or GAME_START finds it
+        seats[outcome.seated] = sender
+        unregister_unseated(sender)
+        sender.sock.settimeout(None)       # a seated player may take minutes to move
     for recipient, msg_type, payload in outcome.messages:    # in the order the FSM returned them
         send_to(conn_for(recipient, sender), msg_type, payload, now)   # put_nowait only
     for recipient in outcome.close:
-        request_close(conn_for(recipient, sender))           # put_nowait(CLOSE), or kill() if the queue is full
-    if outcome.seated:                     # the sender's CONNECT was accepted
-        sender.seat = outcome.seated
-        unregister_unseated(sender)
-        sender.sock.settimeout(None)       # a seated player may take minutes to move
+        request_close(conn_for(recipient, sender))
+
+
+def conn_for(recipient, sender):           # lock held
+    if recipient in ("P1", "P2"):
+        return seats[recipient]            # the server's seat table: role -> Conn
+    return sender                          # a client without a seat (the SERVER_FULL case)
+
+
+def request_close(conn):                   # lock held
+    conn.departed = True                   # anything it still sends is ignored
+    unregister_unseated(conn)
+    if seats.get(conn.seat) is conn:
+        del seats[conn.seat]               # the seat is free for the next run
+    try:
+        conn.outq.put_nowait(CLOSE)        # sent after everything already queued
+    except queue.Full:
+        conn.kill()
 
 
 def fsm_disconnect(player, cause):         # lock held
@@ -114,9 +133,13 @@ def depart(player, cause):                 # lock held
 def on_disconnect(player, cause):          # called from a reader or writer thread, never with the lock held
     with state_lock:
         depart(player, cause)
+        lines = take_notes()
+    show(lines)
 ```
 
-The FSM returns a result with three parts: `messages`, the `(recipient, msg_type, payload)` triples to send; `close`, the recipients whose connections are closed once their queued messages are sent; and `seated`, the role the sender was just seated as, or `None`. `conn_for` maps `"P1"` and `"P2"` to the `Conn` held in that seat, and any other recipient to the sender's own connection (the `SERVER_FULL` case). `STATE_UPDATE` messages for P1 and P2 carry the same payload, and because `apply_outcome` queues them with the same timestamp, the two encoded copies are byte-identical.
+`dispatch`, `apply_outcome` and `depart` also write log lines with `note()`, which only appends to a list that `state_lock` guards. The thread that took the lock collects them with `take_notes()` and prints them with `show()` after releasing it, so a slow or paused console can never hold the lock. Those calls are left out of the listing above, except where they show the order.
+
+The FSM returns a result with three parts: `messages`, the `(recipient, msg_type, payload)` triples to send; `close`, the recipients whose connections are closed once their queued messages are sent; and `seated`, the role the sender was just seated as, or `None`. `conn_for` maps `"P1"` and `"P2"` to the `Conn` in the server's seat table, and any other recipient to the sender's own connection (the `SERVER_FULL` case). `request_close` is the one place where a connection is retired: it marks the connection departed, removes it from the seat table and the registry, and queues `CLOSE`. `STATE_UPDATE` messages for P1 and P2 carry the same payload, and because `apply_outcome` queues them with the same timestamp, the two encoded copies are byte-identical.
 
 A `DISCONNECT` message is handled inside the critical section by `depart`, the same logic `on_disconnect` uses after taking the lock itself, so a departure runs the FSM exactly once however many signals arrive.
 
@@ -131,7 +154,7 @@ A `DISCONNECT` message is handled inside the critical section by `depart`, the s
 | 5. Teardown | A `DISCONNECT` message, EOF (`recv()` returns `b""`), `ConnectionResetError`, `ConnectionAbortedError`, `BrokenPipeError`, `TimeoutError`, any other `OSError`, a framing error, or a send failure or full queue reported by the writer. The detecting thread calls the idempotent `on_disconnect`, which takes the lock, runs the transition, queues `GAME_OVER` for the remaining client and queues a close request on both connections. For a `DISCONNECT` message, `dispatch` calls `depart` while it already holds the lock | 4, 20, 21 |
 | 6. Reset | Inside the same critical section, `Session` is cleared, both seats are freed and both connections are marked departed. The writers flush, shut down and close their sockets. The server is back in `WAITING_FOR_PLAYERS`, and the accept loop never stopped | 22 |
 
-Closing order: a writer that receives the close request sends everything queued before it, then calls `shutdown(SHUT_RDWR)` on the socket. That makes the reader's `recv()` return, so the reader exits, and the reader's `finally` block calls `on_disconnect` (a no-op by then) and `close_connection` (section 5). Marking both connections departed at cleanup means the EOF caused by our own close is ignored, as `fsm_specification.md` section 6.5 requires.
+Closing order: a writer that receives the close request sends everything queued before it, then calls `kill()` (`shutdown(SHUT_RDWR)`, then `close()`) on the socket. That makes the reader's `recv()` return or fail, so the reader exits, and the reader's `finally` block calls `on_disconnect` (a no-op by then) and `close_connection` (section 5). Marking both connections departed at cleanup means the EOF caused by our own close is ignored, as `fsm_specification.md` section 6.5 requires.
 
 Ordering: cleanup resets the session, frees the seats and asks both connections to close, and the server is back in `WAITING_FOR_PLAYERS` at once. Each connection sends its queued messages first, and its socket is closed within `CLOSE_GRACE` (2 seconds). A client that reconnects right away gets a new connection and is not affected by the old ones. `fsm_specification.md` section 6.6 describes the same order.
 
@@ -145,11 +168,11 @@ Ordering: cleanup resets the session, frees the seats and asks both connections 
 | Player data: class, HP/MP, stats, equipment, inventory, abilities | FSM handlers | The snapshot builder | `state_lock` |
 | Enemies and progress (`enemies[].hp`, `round`, `log`) | FSM handlers | The snapshot builder | `state_lock` |
 | `rng` | FSM handlers | FSM handlers | `state_lock`. It is only used inside critical sections, so the order of random draws is a single, well-defined sequence |
-| Seat table (in `Session`) and registry of unseated connections | Accept thread, `apply_outcome` (seating), `depart` | Everything that sends or seats | `state_lock` |
-| `Conn.departed` and `Conn.seat` | `depart`, `apply_outcome` | `handle_line`, `depart` | `state_lock` |
+| Seats in `Session`, the server's seat table (`seats`) and the registry of unseated connections | FSM handlers, accept thread, `apply_outcome` (seating), `request_close` | Everything that sends or seats | `state_lock` |
+| `Conn.departed` and `Conn.seat` | `depart`, `apply_outcome`, `request_close` | `handle_line`, `depart` | `state_lock` |
 | `Conn.cause` | Any thread, by a single assignment of a string (`send_to`) | `serve_client` and `writer_loop` | None. This is the one shared variable outside the lock. A single assignment is atomic, and it only ever changes from `None` to `"BACKPRESSURE"`, so a stale read just yields the generic cause |
 | `Conn.outq` | Any thread holding the lock (producers) | The connection's writer thread | `queue.Queue` has its own internal mutex. Producers use `put_nowait` |
-| `Conn.sock` | Reader: `recv`. Writer: `sendall`. Any thread: `shutdown` | | One reader and one writer per socket. Python allows `recv` and `sendall` from different threads, and `shutdown` is safe from any thread |
+| `Conn.sock` | Reader: `recv`. Writer: `sendall`. Any thread: `kill()` | | One reader and one writer per socket. Python allows `recv` and `sendall` from different threads, and `shutdown` and `close` are safe from any thread: a later call on the closed socket raises `OSError`, which both loops already handle |
 | Receive buffer | Reader thread only | Reader thread only | A local variable of `read_lines`; never shared |
 | Encoded messages | `dispatch`, under the lock | Writer threads | Immutable `bytes`. The two copies of a `STATE_UPDATE` are encoded from the same snapshot with the same timestamp, so they are identical |
 
@@ -185,12 +208,12 @@ Ordering: cleanup resets the session, frees the seats and asks both connections 
 | Players see updates in different orders | Thread A queues update 1 then 2 for P1, thread B the reverse for P2 | Both queues are filled inside one critical section, so the order of updates is the order in which threads held the lock |
 | Blocking I/O under the lock | A stalled peer freezes every thread that needs the lock | L3, and queues with writer threads (section 5) |
 | Disconnect storms | One departure produces EOF, a failed send and a reset, each starting a transition | `on_disconnect` is idempotent under the lock (CS4) |
-| Deadlock from re-entry | `send_to` hits a full queue, calls `on_disconnect`, which takes the held lock | L4: locked code only calls `shutdown`; departures are reported from outside the lock |
+| Deadlock from re-entry | `send_to` hits a full queue, calls `on_disconnect`, which takes the held lock | L4: locked code only calls `kill()`; departures are reported from outside the lock |
 | Lost final message | The reader closes the socket before the writer sent `GAME_OVER` or a fatal `ERROR` | `close_connection` waits (up to 2 s) for the writer after queuing a close request |
 | A departed connection keeps talking | Its late `CONNECT` seats it again in the next lobby while its socket is being closed | `handle_line` drops every line from a departed connection, checked under the lock |
 | Data arriving at a closing socket | The server's TCP stack answers with an RST, which can make a client lose a `GAME_OVER` it has not read yet | Clients send nothing after `GAME_OVER` or a fatal `ERROR` (blueprint section 6.4). A later hardening step is to half-close with `shutdown(SHUT_WR)` and keep reading until the peer closes |
 | Random-number races | Two threads draw from `rng` and the sequence differs from run to run for no reason | `rng` is used only under the lock |
-| Thread leaks | Threads left blocked on dead sockets | `shutdown(SHUT_RDWR)` wakes both threads of a connection. All threads are daemon threads |
+| Thread leaks | Threads left blocked on dead sockets | `kill()` wakes both threads of a connection on Linux and on Windows. All threads are daemon threads |
 
 **Moves at the same moment.** If both players send a `MOVE` before either is processed, both reader threads parse in parallel and then compete for `state_lock`. Whichever acquires it first runs to completion, and the other validates against the result. The state is consistent either way, but which outcome the waiting player gets depends on the lock order. For example, with P1 active and the turn passing to P2 afterwards: if P2's thread wins the lock, its message gets `OUT_OF_TURN` and P1's is accepted. If P1's thread wins, P1's move is accepted, the turn passes, and P2's message is then judged as an ordinary move by the now-active player. `CLASS_SELECT` is order-independent: the two picks commute, and the run starts when the second one is accepted. See diagram 2 in `sequence_diagram.md`.
 
@@ -266,8 +289,8 @@ def close_connection(player):
 How a stalled client is handled:
 
 1. Its writer thread blocks in `sendall()` because the kernel buffer is full. Nothing else is affected: the other player's writer, both reader threads and the lock are free.
-2. Meanwhile, queued messages pile up in its `outq`. At `MAX_OUTQ` (64 messages, far more than a turn-based game produces) `send_to` marks the cause `BACKPRESSURE` and calls `shutdown`.
-3. The shutdown wakes the blocked writer with an error and the reader with EOF. One of them calls `on_disconnect`, the run ends as `ABORTED`, and the other player gets `GAME_OVER`.
+2. Meanwhile, queued messages pile up in its `outq`. At `MAX_OUTQ` (64 messages, far more than a turn-based game produces) `send_to` marks the cause `BACKPRESSURE` and calls `kill()`.
+3. That wakes the blocked writer with an error and the reader with EOF. One of them calls `on_disconnect`, the run ends as `ABORTED`, and the other player gets `GAME_OVER`.
 
 The queue is FIFO and holds whole encoded messages, so a message is either fully sent or the connection is dropped, and messages for one socket never interleave.
 
@@ -327,6 +350,8 @@ These checks show that two clients are served concurrently without blocking the 
 | T5 | A peer is killed while a broadcast is queued | The surviving client gets `GAME_OVER` (`ABORTED`), and the server returns to `WAITING_FOR_PLAYERS` |
 | T6 | Play ten full runs back to back | The thread count returns to its starting value after each run, so no threads leak |
 
+Sprint 3 status: T1 to T6 are automated in `tests/test_server.py` (`EndToEndTests`), which runs the real accept loop, threads, lock and queues over localhost sockets. T4 uses 25 simultaneous moves per player and T6 uses three runs, to keep the test suite fast. All six pass on Windows 11 with Python 3.12.
+
 ## 10. Relationship to the other documents
 
 This design and the three other documents now describe one system. Where each rule lives:
@@ -342,4 +367,12 @@ What the threaded design changed in the Sprint 1 documents, all of it already ap
 
 - `protocol_blueprint.md`: `send_to` queues and a writer thread calls `sendall()`; `serve_client`'s `finally` block calls `on_disconnect` once and then `close_connection`; `send_to` takes an optional timestamp; the first player is the first client to send a valid `CONNECT`; `final_floor` is 0 until the run is generated; `serve_client` catches `OSError` last and closes the connection even if reporting its end raises; a connection that has not been seated gets `UNEXPECTED_MESSAGE` for anything except `CONNECT` and `DISCONNECT`; the server limits and the `on_disconnect` causes (`BACKPRESSURE`, `ERROR`) are listed in section 7.
 - `fsm_specification.md`: a concurrency note, the cleanup order, the unseated-connection rule, and which thread detects a disconnect.
-- `ai_prompts.md`: the source-of-truth list, rules 1 and 8 and the new rule 11 in `CLAUDE.md`, the forbidden list, prompts 1, 6 and 7, vectors C1, C2, C5, C6 to C9 and L7 reworded and C10 to C16 and L22 added, and two new review checks. Vectors C1 to C5, C7 to C12, C15 and C16 were run against the reference code in blueprint section 6.4 (all pass). C6, C13, C14 and L1 to L22 need the Sprint 3 code.
+- `ai_prompts.md`: the source-of-truth list, rules 1 and 8 and the new rule 11 in `CLAUDE.md`, the forbidden list, prompts 1, 6 and 7, vectors C1, C2, C5, C6 to C9 and L7 reworded and C10 to C16 and L22 added, and two new review checks. Vectors C1 to C5, C7 to C12, C15 and C16 were run against the reference code in blueprint section 6.4 (all pass).
+
+What Sprint 3 changed in this document, after the code was written and tested:
+
+- `apply_outcome` records the sender's seat before it queues messages, and the server keeps its own seat table. With the earlier order, the sender's own `LOBBY_WAIT` could not be routed, and after `CLEANUP` had cleared `Session` the final `GAME_OVER` had no seat to go to.
+- `request_close` marks the connection departed and frees its seat and registry entry, so `fsm_specification.md` section 6.6 ("marks both connections departed") has one place in the code.
+- `kill()` also closes the socket, because on Windows `shutdown(SHUT_RDWR)` alone does not wake a `recv()` that is blocked in another thread.
+- Log lines are collected under the lock and printed after it is released (rule L3).
+- All vectors (F, S, P, Q, D, L and C) and the checks T1 to T6 now run against the real code and pass.

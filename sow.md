@@ -4,8 +4,9 @@
 **Date:** 2026-09-19  
 **Course:** CS 457 - Computer Networks  
 **Target Server Domain:** `server.clute.edu`  
-**Last updated:** 2026-10-17  
+**Last updated:** 2026-11-15  
 **Specification files:** `protocol_blueprint.md`, `fsm_specification.md`, `ai_prompts.md`, `concurrency_design.md`, `sequence_diagram.md`  
+**Source files (Sprint 3):** `server.py`, `client.py`, `protocol.py`, `fsm.py`, `rules.py`, `ui.py`, `cli.py`, `tests/`  
 
 ---
 
@@ -68,7 +69,7 @@ A `MOVE` (shown pretty-printed here; on the wire it is one compact line):
 
 ### 2.3 Game State Machine (FSM) Design (Sprint 1 Deliverable)
 - **State Transitions:** `INIT` -> `WAITING_FOR_PLAYERS` -> `GAME_START` -> `CLASS_SELECT` -> `PLAYER_TURN` -> `EVALUATE_MOVE` -> back to `PLAYER_TURN`, with an `ENEMY_TURN` after each combat round, until `GAME_OVER` -> `CLEANUP` -> `WAITING_FOR_PLAYERS`. `PLAYER_TURN` has three sub-states chosen by the current phase: `PATH_SELECT`, `COMBAT_ACTION` and `EVENT_ACTION`. A disconnect in any in-game state goes to `GAME_OVER` with the outcome `ABORTED`. There is no draw state, because the players win or lose together.
-- **Authoritative definition:** `fsm_specification.md` has the Mermaid state diagram, the 23 numbered transitions, the turn rules and the error handling.
+- **Authoritative definition:** `fsm_specification.md` has the Mermaid state diagram, the 23 numbered transitions, the turn rules, the error handling and, in section 8, the game rules chosen in Sprint 3 (classes, abilities, items, enemies, damage, healing, regeneration, events, loot and run generation).
 
 ---
 
@@ -87,7 +88,7 @@ A `MOVE` (shown pretty-printed here; on the wire it is one compact line):
 ## 4. Coding & AI Implementation Plan (Sprint 3)
 
 - **Permitted AI Tools:** Claude Code (Anthropic), working inside the project folder.
-- **AI Prompting & Constraint Strategy:** The specification files are the source of truth and live in the repository, so the AI works from the exact text. `ai_prompts.md` holds the `CLAUDE.md` system prompt with the rules the AI must follow (exact names, framing, validation order, server authority, no invented rules, and the threading and locking rules), seven small task prompts that are run one per session, and test vectors that are written before any code. Code is accepted only when the tests pass and the review checklist is clean, and the tests and specification files are never edited to make code pass.
+- **AI Prompting & Constraint Strategy:** The specification files are the source of truth and live in the repository, so the AI works from the exact text. `ai_prompts.md` holds the `CLAUDE.md` system prompt with the rules the AI must follow (exact names, framing, validation order, server authority, no invented rules, and the threading and locking rules), seven small task prompts, and test vectors that are written before any code. Its run log records how Sprint 3 was actually carried out and where the plan changed. Code is accepted only when the tests pass and the review checklist is clean, and the tests and specification files are never edited to make code pass.
 - **Implementation Risk Management:** Detail your plan to leverage past programming experience and manage time to ensure code completion on schedule.
 
 ---

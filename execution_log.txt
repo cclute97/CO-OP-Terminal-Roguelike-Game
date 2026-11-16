@@ -1,0 +1,1661 @@
+CS457 Sprint 3 - Intermediate Gameplay Execution Log
+Captured 2026-11-15 on localhost (Windows 11, Python 3.12.0).
+One server process and two client processes were started, each with
+the command shown above its console output. The players' input was
+typed by a script; a line that begins with '> ' is what a player
+typed (the client echoes its input when it is not a terminal).
+--floors 2 and --seed only make the demo run short and repeatable.
+
+##############################################################################
+# SERVER:  python3 server.py -p 50501 --floors 2 --seed 1
+##############################################################################
+20:50:07 Listening on 0.0.0.0 port 50501 (FSM transitions 1, 2 -> WAITING_FOR_PLAYERS). Press Ctrl+C to stop.
+20:50:08 127.0.0.1:59731 connected
+20:50:08 127.0.0.1:59731 sent CONNECT Alice
+20:50:08     127.0.0.1:59731 is seated as P1
+20:50:08     FSM transition(s) 3 -> state WAITING_FOR_PLAYERS
+20:50:08     send to P1: LOBBY_WAIT
+20:50:09 127.0.0.1:59732 connected
+20:50:09 127.0.0.1:59732 sent CONNECT Bob
+20:50:09     127.0.0.1:59732 is seated as P2
+20:50:09     FSM transition(s) 5, 6 -> state CLASS_SELECT
+20:50:09     send to P1, P2: GAME_START
+20:50:09 P1 sent PICK_CLASS WARRIOR
+20:50:09     FSM transition(s) 8 -> state CLASS_SELECT
+20:50:09     send to P1, P2: STATE_UPDATE phase CLASS_SELECT, floor 0, active nobody
+20:50:10 P2 sent PICK_CLASS MAGE
+20:50:10     FSM transition(s) 9 -> state PLAYER_TURN, phase PATH, floor 1, active P1
+20:50:10     send to P1, P2: STATE_UPDATE phase PATH, floor 1, active P1
+20:50:10 P1 sent MOVE EQUIP i1
+20:50:10     FSM transition(s) 12, 13 -> state PLAYER_TURN, phase PATH, floor 1, active P1
+20:50:10     send to P1, P2: STATE_UPDATE phase PATH, floor 1, active P1
+20:50:11 P1 sent MOVE CHOOSE_PATH 2
+20:50:11     FSM transition(s) 12, 14 -> state PLAYER_TURN, phase COMBAT, floor 1, round 1, active P2
+20:50:11     send to P1, P2: STATE_UPDATE phase COMBAT, floor 1, round 1, active P2
+20:50:12 P1 sent MOVE USE_ABILITY strike e1
+20:50:12     FSM transition(s) 10 -> state PLAYER_TURN, phase COMBAT, floor 1, round 1, active P2
+20:50:12     send to P1: ERROR OUT_OF_TURN: It is Bob's turn.
+20:50:12 P2 sent MOVE EQUIP i3
+20:50:12     FSM transition(s) 12, 13 -> state PLAYER_TURN, phase COMBAT, floor 1, round 1, active P2
+20:50:12     send to P1, P2: STATE_UPDATE phase COMBAT, floor 1, round 1, active P2
+20:50:13 P2 sent MOVE EQUIP i4
+20:50:13     FSM transition(s) 12, 13 -> state PLAYER_TURN, phase COMBAT, floor 1, round 1, active P2
+20:50:13     send to P1, P2: STATE_UPDATE phase COMBAT, floor 1, round 1, active P2
+20:50:15 P2 sent MOVE USE_ABILITY firebolt e1
+20:50:15     FSM transition(s) 12, 14 -> state PLAYER_TURN, phase COMBAT, floor 1, round 1, active P1
+20:50:15     send to P1, P2: STATE_UPDATE phase COMBAT, floor 1, round 1, active P1
+20:50:15 P1 sent MOVE USE_ABILITY strike e1
+20:50:15     FSM transition(s) 12, 15, 19 -> state PLAYER_TURN, phase COMBAT, floor 1, round 2, active P2
+20:50:15     send to P1, P2: STATE_UPDATE phase COMBAT, floor 1, round 1, active nobody
+20:50:15     send to P1, P2: STATE_UPDATE phase COMBAT, floor 1, round 2, active P2
+20:50:16 P2 sent MOVE USE_ABILITY firebolt e1
+20:50:16     FSM transition(s) 12, 14 -> state PLAYER_TURN, phase COMBAT, floor 1, round 2, active P1
+20:50:16     send to P1, P2: STATE_UPDATE phase COMBAT, floor 1, round 2, active P1
+20:50:17 P1 sent MOVE USE_ABILITY strike e1
+20:50:17     FSM transition(s) 12, 16 -> state PLAYER_TURN, phase PATH, floor 2, active P2
+20:50:17     send to P1, P2: STATE_UPDATE phase PATH, floor 2, active P2
+20:50:17 P2 sent MOVE CHOOSE_PATH 0
+20:50:17     FSM transition(s) 12, 14 -> state PLAYER_TURN, phase COMBAT, floor 2, round 1, active P1
+20:50:17     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 1, active P1
+20:50:18 P1 sent MOVE USE_ABILITY strike e1
+20:50:18     FSM transition(s) 12, 14 -> state PLAYER_TURN, phase COMBAT, floor 2, round 1, active P2
+20:50:18     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 1, active P2
+20:50:19 P2 sent MOVE USE_ABILITY firebolt e1
+20:50:19     FSM transition(s) 12, 15, 19 -> state PLAYER_TURN, phase COMBAT, floor 2, round 2, active P1
+20:50:19     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 1, active nobody
+20:50:19     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 2, active P1
+20:50:19 P1 sent MOVE USE_ABILITY strike e1
+20:50:19     FSM transition(s) 12, 14 -> state PLAYER_TURN, phase COMBAT, floor 2, round 2, active P2
+20:50:19     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 2, active P2
+20:50:20 P2 sent MOVE USE_ABILITY mend P2
+20:50:20     FSM transition(s) 12, 15, 19 -> state PLAYER_TURN, phase COMBAT, floor 2, round 3, active P1
+20:50:20     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 2, active nobody
+20:50:20     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 3, active P1
+20:50:20 P1 sent MOVE USE_ABILITY strike e1
+20:50:20     FSM transition(s) 12, 14 -> state PLAYER_TURN, phase COMBAT, floor 2, round 3, active P2
+20:50:20     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 3, active P2
+20:50:21 P2 sent MOVE USE_ABILITY focus
+20:50:21     FSM transition(s) 12, 15, 19 -> state PLAYER_TURN, phase COMBAT, floor 2, round 4, active P1
+20:50:21     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 3, active nobody
+20:50:21     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 4, active P1
+20:50:22 P1 sent MOVE USE_ITEM i2
+20:50:22     FSM transition(s) 12, 14 -> state PLAYER_TURN, phase COMBAT, floor 2, round 4, active P2
+20:50:22     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 4, active P2
+20:50:22 P2 sent MOVE USE_ABILITY firebolt e1
+20:50:22     FSM transition(s) 12, 15, 19 -> state PLAYER_TURN, phase COMBAT, floor 2, round 5, active P1
+20:50:22     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 4, active nobody
+20:50:22     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 5, active P1
+20:50:23 P1 sent MOVE USE_ABILITY strike e1
+20:50:23     FSM transition(s) 12, 14 -> state PLAYER_TURN, phase COMBAT, floor 2, round 5, active P2
+20:50:23     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 5, active P2
+20:50:24 P2 sent MOVE USE_ABILITY mend P1
+20:50:24     FSM transition(s) 12, 15, 19 -> state PLAYER_TURN, phase COMBAT, floor 2, round 6, active P1
+20:50:24     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 5, active nobody
+20:50:24     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 6, active P1
+20:50:25 P1 sent MOVE USE_ABILITY strike e1
+20:50:25     FSM transition(s) 12, 14 -> state PLAYER_TURN, phase COMBAT, floor 2, round 6, active P2
+20:50:25     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 6, active P2
+20:50:25 P2 sent MOVE USE_ABILITY mend P1
+20:50:25     FSM transition(s) 12, 15, 19 -> state PLAYER_TURN, phase COMBAT, floor 2, round 7, active P1
+20:50:25     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 6, active nobody
+20:50:25     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 7, active P1
+20:50:26 P1 sent MOVE USE_ABILITY strike e1
+20:50:26     FSM transition(s) 12, 14 -> state PLAYER_TURN, phase COMBAT, floor 2, round 7, active P2
+20:50:26     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 7, active P2
+20:50:27 P2 sent MOVE USE_ABILITY focus
+20:50:27     FSM transition(s) 12, 15, 19 -> state PLAYER_TURN, phase COMBAT, floor 2, round 8, active P1
+20:50:27     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 7, active nobody
+20:50:27     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 8, active P1
+20:50:27 P1 sent MOVE USE_ABILITY strike e1
+20:50:27     FSM transition(s) 12, 14 -> state PLAYER_TURN, phase COMBAT, floor 2, round 8, active P2
+20:50:27     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 8, active P2
+20:50:28 P2 sent MOVE USE_ABILITY mend P1
+20:50:28     FSM transition(s) 12, 15, 19 -> state PLAYER_TURN, phase COMBAT, floor 2, round 9, active P1
+20:50:28     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 8, active nobody
+20:50:28     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 9, active P1
+20:50:29 P1 sent MOVE USE_ABILITY strike e1
+20:50:29     FSM transition(s) 12, 14 -> state PLAYER_TURN, phase COMBAT, floor 2, round 9, active P2
+20:50:29     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 9, active P2
+20:50:29 P2 sent MOVE USE_ABILITY mend P2
+20:50:29     FSM transition(s) 12, 15, 19 -> state PLAYER_TURN, phase COMBAT, floor 2, round 10, active P1
+20:50:29     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 9, active nobody
+20:50:29     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 10, active P1
+20:50:30 P1 sent MOVE USE_ABILITY strike e1
+20:50:30     FSM transition(s) 12, 14 -> state PLAYER_TURN, phase COMBAT, floor 2, round 10, active P2
+20:50:30     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 10, active P2
+20:50:31 P2 sent MOVE USE_ABILITY focus
+20:50:31     FSM transition(s) 12, 15, 19 -> state PLAYER_TURN, phase COMBAT, floor 2, round 11, active P1
+20:50:31     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 10, active nobody
+20:50:31     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 11, active P1
+20:50:31 P1 sent MOVE USE_ABILITY strike e1
+20:50:31     FSM transition(s) 12, 14 -> state PLAYER_TURN, phase COMBAT, floor 2, round 11, active P2
+20:50:31     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 11, active P2
+20:50:32 P2 sent MOVE USE_ABILITY mend P1
+20:50:32     FSM transition(s) 12, 15, 19 -> state PLAYER_TURN, phase COMBAT, floor 2, round 12, active P1
+20:50:32     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 11, active nobody
+20:50:32     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 12, active P1
+20:50:33 P1 sent MOVE USE_ABILITY strike e1
+20:50:33     FSM transition(s) 12, 17, 21, 22 -> state WAITING_FOR_PLAYERS
+20:50:33     send to P1, P2: STATE_UPDATE phase COMBAT, floor 2, round 12, active nobody
+20:50:33     send to P1, P2: GAME_OVER VICTORY: The party defeated the dungeon boss.
+(the server was then stopped by the capture script)
+
+##############################################################################
+# CLIENT 1 (Alice):  python3 client.py -i localhost -p 50501 -n Alice
+##############################################################################
+Connected to localhost (127.0.0.1) port 50501.
+You are Player 1 (Alice).
+Waiting for Player 2 to join...
+==================================================================
+ GAME START - you are Player 1 (Alice). Your partner is Bob.
+==================================================================
+ Classes:
+ 1) Warrior: HP 10  MP 10  STR 7  KNO 2  ATT 2  END 6  ARM 5  WIL 3  AGI 4
+      Starts with: Iron Sword, Small Potion
+      Strike (0 MP): A solid blow against one enemy.
+      Cleave (1 MP): Sweep your weapon through every enemy.
+ 2) Mage: HP 10  MP 10  STR 2  KNO 8  ATT 7  END 3  ARM 2  WIL 7  AGI 5
+      Starts with: Oak Staff, Cloth Robe
+      Firebolt (3 MP): Hurl a bolt of fire at one enemy.
+      Mend (2 MP): Restore health to one player.
+      Jab (0 MP): A weak strike that costs no magicka.
+      Focus (0 MP): Gather your thoughts to restore magicka.
+------------------------------------------------------------------
+ >>> Choose your class: type its number and press Enter. <<<
+> 1
+------------------------------------------------------------------
+ * Alice chose Warrior.
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)
+      2) Bob (choosing...)
+------------------------------------------------------------------
+ Waiting for Player 2 (Bob) to choose a class...
+==================================================================
+ FLOOR 1 of 2  |  PATH
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [##########] 10/10
+------------------------------------------------------------------
+ * Bob chose Mage.
+ * The party enters the dungeon.
+------------------------------------------------------------------
+ Paths ahead:
+  1) Spiral staircase (event)
+  2) Flooded side passage (unknown)
+  3) Collapsed tunnel (combat)
+ >>> YOUR TURN <<<
+ Choose a path: type its number.
+ Your bag: 1) Iron Sword  2) Small Potion
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> equip 1
+==================================================================
+ FLOOR 1 of 2  |  PATH
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [##########] 10/10
+------------------------------------------------------------------
+ * Alice equips Iron Sword.
+------------------------------------------------------------------
+ Paths ahead:
+  1) Spiral staircase (event)
+  2) Flooded side passage (unknown)
+  3) Collapsed tunnel (combat)
+ >>> YOUR TURN <<<
+ Choose a path: type its number.
+ Your bag: 1) Small Potion
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 3
+==================================================================
+ FLOOR 1 of 2  |  COMBAT, round 1
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [##########] 10/10
+ ENEMIES
+      1) Goblin             [##########] 20/20
+------------------------------------------------------------------
+ * Alice chooses: Collapsed tunnel.
+ * Enemies block the way: Goblin.
+------------------------------------------------------------------
+ Waiting for Player 2 (Bob)...
+ (you can still type: inv, stats, help, quit)
+> 1 1
+ [SERVER] OUT_OF_TURN: It is Bob's turn.
+==================================================================
+ FLOOR 1 of 2  |  COMBAT, round 1
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [##########] 10/10
+ ENEMIES
+      1) Goblin             [##########] 20/20
+------------------------------------------------------------------
+ * Bob equips Oak Staff.
+------------------------------------------------------------------
+ Waiting for Player 2 (Bob)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 1 of 2  |  COMBAT, round 1
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [##########] 10/10
+ ENEMIES
+      1) Goblin             [##########] 20/20
+------------------------------------------------------------------
+ * Bob equips Cloth Robe.
+------------------------------------------------------------------
+ Waiting for Player 2 (Bob)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 1 of 2  |  COMBAT, round 1
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [#######---]  7/10
+ ENEMIES
+      1) Goblin             [#######---] 14/20
+------------------------------------------------------------------
+ * Bob casts Firebolt on Goblin for 6 damage.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Strike    0 MP  one enemy   A solid blow against one enemy.
+  2) Cleave    1 MP  all enemies Sweep your weapon through every enemy.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Your bag: 1) Small Potion
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 1 1
+==================================================================
+ FLOOR 1 of 2  |  COMBAT, round 1
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [#######---]  7/10
+ ENEMIES
+      1) Goblin             [####------]  9/20
+------------------------------------------------------------------
+ * Alice uses Strike on Goblin for 5 damage.
+------------------------------------------------------------------
+ The enemies are about to act...
+==================================================================
+ FLOOR 1 of 2  |  COMBAT, round 2
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [########--]  8/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [#######---]  7/10
+ ENEMIES
+      1) Goblin             [####------]  9/20
+------------------------------------------------------------------
+ * Goblin hits Alice for 2 damage.
+------------------------------------------------------------------
+ Waiting for Player 2 (Bob)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 1 of 2  |  COMBAT, round 2
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [########--]  8/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [####------]  4/10
+ ENEMIES
+      1) Goblin             [##--------]  3/20
+------------------------------------------------------------------
+ * Bob casts Firebolt on Goblin for 6 damage.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Strike    0 MP  one enemy   A solid blow against one enemy.
+  2) Cleave    1 MP  all enemies Sweep your weapon through every enemy.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Your bag: 1) Small Potion
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 1 1
+==================================================================
+ FLOOR 2 of 2  |  PATH
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [########--]  8/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [####------]  4/10
+------------------------------------------------------------------
+ * Alice uses Strike on Goblin for 5 damage.
+ * Goblin is defeated.
+ * Alice receives: Swift Boots.
+ * The party descends to floor 2.
+------------------------------------------------------------------
+ Paths ahead:
+  1) The Warden's gate (combat)
+ Waiting for Player 2 (Bob)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 1
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [#######---]  7/10
+ ENEMIES
+      1) Dungeon Warden     [##########] 45/45
+------------------------------------------------------------------
+ * Bob chooses: The Warden's gate.
+ * Alice recovers 2 HP and 0 MP on the way.
+ * Bob recovers 0 HP and 3 MP on the way.
+ * Enemies block the way: Dungeon Warden.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Strike    0 MP  one enemy   A solid blow against one enemy.
+  2) Cleave    1 MP  all enemies Sweep your weapon through every enemy.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Your bag: 1) Small Potion  2) Swift Boots
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 1 1
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 1
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [#######---]  7/10
+ ENEMIES
+      1) Dungeon Warden     [#########-] 41/45
+------------------------------------------------------------------
+ * Alice uses Strike on Dungeon Warden for 4 damage.
+------------------------------------------------------------------
+ Waiting for Player 2 (Bob)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 1
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [####------]  4/10
+ ENEMIES
+      1) Dungeon Warden     [########--] 37/45
+------------------------------------------------------------------
+ * Bob casts Firebolt on Dungeon Warden for 4 damage.
+------------------------------------------------------------------
+ The enemies are about to act...
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 2
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+      2) Bob (Mage)         [#####-----]  5/10  [####------]  4/10
+ ENEMIES
+      1) Dungeon Warden     [########--] 37/45
+------------------------------------------------------------------
+ * Dungeon Warden hits Bob for 5 damage.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Strike    0 MP  one enemy   A solid blow against one enemy.
+  2) Cleave    1 MP  all enemies Sweep your weapon through every enemy.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Your bag: 1) Small Potion  2) Swift Boots
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 1 1
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 2
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+      2) Bob (Mage)         [#####-----]  5/10  [####------]  4/10
+ ENEMIES
+      1) Dungeon Warden     [#######---] 33/45
+------------------------------------------------------------------
+ * Alice uses Strike on Dungeon Warden for 4 damage.
+------------------------------------------------------------------
+ Waiting for Player 2 (Bob)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 2
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [##--------]  2/10
+ ENEMIES
+      1) Dungeon Warden     [#######---] 33/45
+------------------------------------------------------------------
+ * Bob casts Mend on Bob for 5 HP.
+------------------------------------------------------------------
+ The enemies are about to act...
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 3
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [######----]  6/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [##--------]  2/10
+ ENEMIES
+      1) Dungeon Warden     [#######---] 33/45
+------------------------------------------------------------------
+ * Dungeon Warden hits Alice for 4 damage.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Strike    0 MP  one enemy   A solid blow against one enemy.
+  2) Cleave    1 MP  all enemies Sweep your weapon through every enemy.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Your bag: 1) Small Potion  2) Swift Boots
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 1 1
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 3
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [######----]  6/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [##--------]  2/10
+ ENEMIES
+      1) Dungeon Warden     [#######---] 33/45
+------------------------------------------------------------------
+ * Alice uses Strike on Dungeon Warden, but it dodges.
+------------------------------------------------------------------
+ Waiting for Player 2 (Bob)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 3
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [######----]  6/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [#######---]  7/10
+ ENEMIES
+      1) Dungeon Warden     [#######---] 33/45
+------------------------------------------------------------------
+ * Bob uses Focus and regains 5 MP.
+------------------------------------------------------------------
+ The enemies are about to act...
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 4
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [##--------]  2/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [#######---]  7/10
+ ENEMIES
+      1) Dungeon Warden     [#######---] 33/45
+------------------------------------------------------------------
+ * Dungeon Warden hits Alice for 4 damage.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Strike    0 MP  one enemy   A solid blow against one enemy.
+  2) Cleave    1 MP  all enemies Sweep your weapon through every enemy.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Your bag: 1) Small Potion  2) Swift Boots
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> use 1
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 4
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [#######---]  7/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [#######---]  7/10
+ ENEMIES
+      1) Dungeon Warden     [#######---] 33/45
+------------------------------------------------------------------
+ * Alice uses Small Potion and regains 5 HP.
+------------------------------------------------------------------
+ Waiting for Player 2 (Bob)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 4
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [#######---]  7/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [####------]  4/10
+ ENEMIES
+      1) Dungeon Warden     [######----] 29/45
+------------------------------------------------------------------
+ * Bob casts Firebolt on Dungeon Warden for 4 damage.
+------------------------------------------------------------------
+ The enemies are about to act...
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 5
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [###-------]  3/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [####------]  4/10
+ ENEMIES
+      1) Dungeon Warden     [######----] 29/45
+------------------------------------------------------------------
+ * Dungeon Warden hits Alice for 4 damage.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Strike    0 MP  one enemy   A solid blow against one enemy.
+  2) Cleave    1 MP  all enemies Sweep your weapon through every enemy.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Your bag: 1) Swift Boots
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 1 1
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 5
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [###-------]  3/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [####------]  4/10
+ ENEMIES
+      1) Dungeon Warden     [######----] 25/45
+------------------------------------------------------------------
+ * Alice uses Strike on Dungeon Warden for 4 damage.
+------------------------------------------------------------------
+ Waiting for Player 2 (Bob)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 5
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [#########-]  9/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [##--------]  2/10
+ ENEMIES
+      1) Dungeon Warden     [######----] 25/45
+------------------------------------------------------------------
+ * Bob casts Mend on Alice for 6 HP.
+------------------------------------------------------------------
+ The enemies are about to act...
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 6
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [#####-----]  5/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [##--------]  2/10
+ ENEMIES
+      1) Dungeon Warden     [######----] 25/45
+------------------------------------------------------------------
+ * Dungeon Warden hits Alice for 4 damage.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Strike    0 MP  one enemy   A solid blow against one enemy.
+  2) Cleave    1 MP  all enemies Sweep your weapon through every enemy.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Your bag: 1) Swift Boots
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 1 1
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 6
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [#####-----]  5/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [##--------]  2/10
+ ENEMIES
+      1) Dungeon Warden     [#####-----] 21/45
+------------------------------------------------------------------
+ * Alice uses Strike on Dungeon Warden for 4 damage.
+------------------------------------------------------------------
+ Waiting for Player 2 (Bob)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 6
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [----------]  0/10
+ ENEMIES
+      1) Dungeon Warden     [#####-----] 21/45
+------------------------------------------------------------------
+ * Bob casts Mend on Alice for 5 HP.
+------------------------------------------------------------------
+ The enemies are about to act...
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 7
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [######----]  6/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [----------]  0/10
+ ENEMIES
+      1) Dungeon Warden     [#####-----] 21/45
+------------------------------------------------------------------
+ * Dungeon Warden hits Alice for 4 damage.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Strike    0 MP  one enemy   A solid blow against one enemy.
+  2) Cleave    1 MP  all enemies Sweep your weapon through every enemy.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Your bag: 1) Swift Boots
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 1 1
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 7
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [######----]  6/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [----------]  0/10
+ ENEMIES
+      1) Dungeon Warden     [####------] 17/45
+------------------------------------------------------------------
+ * Alice uses Strike on Dungeon Warden for 4 damage.
+------------------------------------------------------------------
+ Waiting for Player 2 (Bob)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 7
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [######----]  6/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [#####-----]  5/10
+ ENEMIES
+      1) Dungeon Warden     [####------] 17/45
+------------------------------------------------------------------
+ * Bob uses Focus and regains 5 MP.
+------------------------------------------------------------------
+ The enemies are about to act...
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 8
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [##--------]  2/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [#####-----]  5/10
+ ENEMIES
+      1) Dungeon Warden     [####------] 17/45
+------------------------------------------------------------------
+ * Dungeon Warden hits Alice for 4 damage.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Strike    0 MP  one enemy   A solid blow against one enemy.
+  2) Cleave    1 MP  all enemies Sweep your weapon through every enemy.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Your bag: 1) Swift Boots
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 1 1
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 8
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [##--------]  2/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [#####-----]  5/10
+ ENEMIES
+      1) Dungeon Warden     [###-------] 13/45
+------------------------------------------------------------------
+ * Alice uses Strike on Dungeon Warden for 4 damage.
+------------------------------------------------------------------
+ Waiting for Player 2 (Bob)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 8
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [########--]  8/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [###-------]  3/10
+ ENEMIES
+      1) Dungeon Warden     [###-------] 13/45
+------------------------------------------------------------------
+ * Bob casts Mend on Alice for 6 HP.
+------------------------------------------------------------------
+ The enemies are about to act...
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 9
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [########--]  8/10  [##########] 10/10
+      2) Bob (Mage)         [#####-----]  5/10  [###-------]  3/10
+ ENEMIES
+      1) Dungeon Warden     [###-------] 13/45
+------------------------------------------------------------------
+ * Dungeon Warden hits Bob for 5 damage.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Strike    0 MP  one enemy   A solid blow against one enemy.
+  2) Cleave    1 MP  all enemies Sweep your weapon through every enemy.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Your bag: 1) Swift Boots
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 1 1
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 9
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [########--]  8/10  [##########] 10/10
+      2) Bob (Mage)         [#####-----]  5/10  [###-------]  3/10
+ ENEMIES
+      1) Dungeon Warden     [##--------]  9/45
+------------------------------------------------------------------
+ * Alice uses Strike on Dungeon Warden for 4 damage.
+------------------------------------------------------------------
+ Waiting for Player 2 (Bob)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 9
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [########--]  8/10  [##########] 10/10
+      2) Bob (Mage)         [##########] 10/10  [#---------]  1/10
+ ENEMIES
+      1) Dungeon Warden     [##--------]  9/45
+------------------------------------------------------------------
+ * Bob casts Mend on Bob for 5 HP.
+------------------------------------------------------------------
+ The enemies are about to act...
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 10
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [########--]  8/10  [##########] 10/10
+      2) Bob (Mage)         [#####-----]  5/10  [#---------]  1/10
+ ENEMIES
+      1) Dungeon Warden     [##--------]  9/45
+------------------------------------------------------------------
+ * Dungeon Warden hits Bob for 5 damage.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Strike    0 MP  one enemy   A solid blow against one enemy.
+  2) Cleave    1 MP  all enemies Sweep your weapon through every enemy.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Your bag: 1) Swift Boots
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 1 1
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 10
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [########--]  8/10  [##########] 10/10
+      2) Bob (Mage)         [#####-----]  5/10  [#---------]  1/10
+ ENEMIES
+      1) Dungeon Warden     [#---------]  5/45
+------------------------------------------------------------------
+ * Alice uses Strike on Dungeon Warden for 4 damage.
+------------------------------------------------------------------
+ Waiting for Player 2 (Bob)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 10
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [########--]  8/10  [##########] 10/10
+      2) Bob (Mage)         [#####-----]  5/10  [######----]  6/10
+ ENEMIES
+      1) Dungeon Warden     [#---------]  5/45
+------------------------------------------------------------------
+ * Bob uses Focus and regains 5 MP.
+------------------------------------------------------------------
+ The enemies are about to act...
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 11
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [####------]  4/10  [##########] 10/10
+      2) Bob (Mage)         [#####-----]  5/10  [######----]  6/10
+ ENEMIES
+      1) Dungeon Warden     [#---------]  5/45
+------------------------------------------------------------------
+ * Dungeon Warden hits Alice for 4 damage.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Strike    0 MP  one enemy   A solid blow against one enemy.
+  2) Cleave    1 MP  all enemies Sweep your weapon through every enemy.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Your bag: 1) Swift Boots
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 1 1
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 11
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [####------]  4/10  [##########] 10/10
+      2) Bob (Mage)         [#####-----]  5/10  [######----]  6/10
+ ENEMIES
+      1) Dungeon Warden     [#---------]  1/45
+------------------------------------------------------------------
+ * Alice uses Strike on Dungeon Warden for 4 damage.
+------------------------------------------------------------------
+ Waiting for Player 2 (Bob)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 11
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+      2) Bob (Mage)         [#####-----]  5/10  [####------]  4/10
+ ENEMIES
+      1) Dungeon Warden     [#---------]  1/45
+------------------------------------------------------------------
+ * Bob casts Mend on Alice for 6 HP.
+------------------------------------------------------------------
+ The enemies are about to act...
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 12
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+      2) Bob (Mage)         [#####-----]  5/10  [####------]  4/10
+ ENEMIES
+      1) Dungeon Warden     [#---------]  1/45
+------------------------------------------------------------------
+ * Bob dodges Dungeon Warden's attack.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Strike    0 MP  one enemy   A solid blow against one enemy.
+  2) Cleave    1 MP  all enemies Sweep your weapon through every enemy.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Your bag: 1) Swift Boots
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 1 1
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 12
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+      2) Bob (Mage)         [#####-----]  5/10  [####------]  4/10
+ ENEMIES
+      1) Dungeon Warden     [----------]  0/45  defeated
+------------------------------------------------------------------
+ * Alice uses Strike on Dungeon Warden for 4 damage.
+ * Dungeon Warden is defeated.
+------------------------------------------------------------------
+==================================================================
+ GAME OVER - VICTORY!
+ The party defeated the dungeon boss.
+------------------------------------------------------------------
+ Final score: reached floor 2 of 2
+ PARTY                       HP                 MP
+ you> 1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+      2) Bob (Mage)         [#####-----]  5/10  [####------]  4/10
+==================================================================
+ Press Enter to exit.
+(exit status 0)
+
+##############################################################################
+# CLIENT 2 (Bob):  python3 client.py -i localhost -p 50501 -n Bob
+##############################################################################
+Connected to localhost (127.0.0.1) port 50501.
+==================================================================
+ GAME START - you are Player 2 (Bob). Your partner is Alice.
+==================================================================
+ Classes:
+ 1) Warrior: HP 10  MP 10  STR 7  KNO 2  ATT 2  END 6  ARM 5  WIL 3  AGI 4
+      Starts with: Iron Sword, Small Potion
+      Strike (0 MP): A solid blow against one enemy.
+      Cleave (1 MP): Sweep your weapon through every enemy.
+ 2) Mage: HP 10  MP 10  STR 2  KNO 8  ATT 7  END 3  ARM 2  WIL 7  AGI 5
+      Starts with: Oak Staff, Cloth Robe
+      Firebolt (3 MP): Hurl a bolt of fire at one enemy.
+      Mend (2 MP): Restore health to one player.
+      Jab (0 MP): A weak strike that costs no magicka.
+      Focus (0 MP): Gather your thoughts to restore magicka.
+------------------------------------------------------------------
+ >>> Choose your class: type its number and press Enter. <<<
+------------------------------------------------------------------
+ * Alice chose Warrior.
+ PARTY                       HP                 MP
+      1) Alice (Warrior)
+ you> 2) Bob (choosing...)
+------------------------------------------------------------------
+ >>> Choose your class: type its number. <<<
+> 2
+==================================================================
+ FLOOR 1 of 2  |  PATH
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [##########] 10/10
+------------------------------------------------------------------
+ * Bob chose Mage.
+ * The party enters the dungeon.
+------------------------------------------------------------------
+ Paths ahead:
+  1) Spiral staircase (event)
+  2) Flooded side passage (unknown)
+  3) Collapsed tunnel (combat)
+ Waiting for Player 1 (Alice)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 1 of 2  |  PATH
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [##########] 10/10
+------------------------------------------------------------------
+ * Alice equips Iron Sword.
+------------------------------------------------------------------
+ Paths ahead:
+  1) Spiral staircase (event)
+  2) Flooded side passage (unknown)
+  3) Collapsed tunnel (combat)
+ Waiting for Player 1 (Alice)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 1 of 2  |  COMBAT, round 1
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [##########] 10/10
+ ENEMIES
+      1) Goblin             [##########] 20/20
+------------------------------------------------------------------
+ * Alice chooses: Collapsed tunnel.
+ * Enemies block the way: Goblin.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Firebolt  3 MP  one enemy   Hurl a bolt of fire at one enemy.
+  2) Mend      2 MP  one player  Restore health to one player.
+  3) Jab       0 MP  one enemy   A weak strike that costs no magicka.
+  4) Focus     0 MP  yourself    Gather your thoughts to restore magicka.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Your bag: 1) Oak Staff  2) Cloth Robe
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> equip 1
+==================================================================
+ FLOOR 1 of 2  |  COMBAT, round 1
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [##########] 10/10
+ ENEMIES
+      1) Goblin             [##########] 20/20
+------------------------------------------------------------------
+ * Bob equips Oak Staff.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Firebolt  3 MP  one enemy   Hurl a bolt of fire at one enemy.
+  2) Mend      2 MP  one player  Restore health to one player.
+  3) Jab       0 MP  one enemy   A weak strike that costs no magicka.
+  4) Focus     0 MP  yourself    Gather your thoughts to restore magicka.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Your bag: 1) Cloth Robe
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> equip 1
+==================================================================
+ FLOOR 1 of 2  |  COMBAT, round 1
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [##########] 10/10
+ ENEMIES
+      1) Goblin             [##########] 20/20
+------------------------------------------------------------------
+ * Bob equips Cloth Robe.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Firebolt  3 MP  one enemy   Hurl a bolt of fire at one enemy.
+  2) Mend      2 MP  one player  Restore health to one player.
+  3) Jab       0 MP  one enemy   A weak strike that costs no magicka.
+  4) Focus     0 MP  yourself    Gather your thoughts to restore magicka.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> inv
+ Your bag:
+  (empty)
+ You are wearing:
+  1) Oak Staff (PRIMARY_WEAPON: knowledge +1)
+  2) Cloth Robe (BODY_ARMOR: will +1)
+> 9
+ No such ability: type a number from 1 to 4.
+> 1 1
+==================================================================
+ FLOOR 1 of 2  |  COMBAT, round 1
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [#######---]  7/10
+ ENEMIES
+      1) Goblin             [#######---] 14/20
+------------------------------------------------------------------
+ * Bob casts Firebolt on Goblin for 6 damage.
+------------------------------------------------------------------
+ Waiting for Player 1 (Alice)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 1 of 2  |  COMBAT, round 1
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [#######---]  7/10
+ ENEMIES
+      1) Goblin             [####------]  9/20
+------------------------------------------------------------------
+ * Alice uses Strike on Goblin for 5 damage.
+------------------------------------------------------------------
+ The enemies are about to act...
+==================================================================
+ FLOOR 1 of 2  |  COMBAT, round 2
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [########--]  8/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [#######---]  7/10
+ ENEMIES
+      1) Goblin             [####------]  9/20
+------------------------------------------------------------------
+ * Goblin hits Alice for 2 damage.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Firebolt  3 MP  one enemy   Hurl a bolt of fire at one enemy.
+  2) Mend      2 MP  one player  Restore health to one player.
+  3) Jab       0 MP  one enemy   A weak strike that costs no magicka.
+  4) Focus     0 MP  yourself    Gather your thoughts to restore magicka.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 1 1
+==================================================================
+ FLOOR 1 of 2  |  COMBAT, round 2
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [########--]  8/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [####------]  4/10
+ ENEMIES
+      1) Goblin             [##--------]  3/20
+------------------------------------------------------------------
+ * Bob casts Firebolt on Goblin for 6 damage.
+------------------------------------------------------------------
+ Waiting for Player 1 (Alice)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  PATH
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [########--]  8/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [####------]  4/10
+------------------------------------------------------------------
+ * Alice uses Strike on Goblin for 5 damage.
+ * Goblin is defeated.
+ * Alice receives: Swift Boots.
+ * The party descends to floor 2.
+------------------------------------------------------------------
+ Paths ahead:
+  1) The Warden's gate (combat)
+ >>> YOUR TURN <<<
+ Choose a path: type its number.
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 1
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 1
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [#######---]  7/10
+ ENEMIES
+      1) Dungeon Warden     [##########] 45/45
+------------------------------------------------------------------
+ * Bob chooses: The Warden's gate.
+ * Alice recovers 2 HP and 0 MP on the way.
+ * Bob recovers 0 HP and 3 MP on the way.
+ * Enemies block the way: Dungeon Warden.
+------------------------------------------------------------------
+ Waiting for Player 1 (Alice)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 1
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [#######---]  7/10
+ ENEMIES
+      1) Dungeon Warden     [#########-] 41/45
+------------------------------------------------------------------
+ * Alice uses Strike on Dungeon Warden for 4 damage.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Firebolt  3 MP  one enemy   Hurl a bolt of fire at one enemy.
+  2) Mend      2 MP  one player  Restore health to one player.
+  3) Jab       0 MP  one enemy   A weak strike that costs no magicka.
+  4) Focus     0 MP  yourself    Gather your thoughts to restore magicka.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 1 1
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 1
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [####------]  4/10
+ ENEMIES
+      1) Dungeon Warden     [########--] 37/45
+------------------------------------------------------------------
+ * Bob casts Firebolt on Dungeon Warden for 4 damage.
+------------------------------------------------------------------
+ The enemies are about to act...
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 2
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+ you> 2) Bob (Mage)         [#####-----]  5/10  [####------]  4/10
+ ENEMIES
+      1) Dungeon Warden     [########--] 37/45
+------------------------------------------------------------------
+ * Dungeon Warden hits Bob for 5 damage.
+------------------------------------------------------------------
+ Waiting for Player 1 (Alice)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 2
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+ you> 2) Bob (Mage)         [#####-----]  5/10  [####------]  4/10
+ ENEMIES
+      1) Dungeon Warden     [#######---] 33/45
+------------------------------------------------------------------
+ * Alice uses Strike on Dungeon Warden for 4 damage.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Firebolt  3 MP  one enemy   Hurl a bolt of fire at one enemy.
+  2) Mend      2 MP  one player  Restore health to one player.
+  3) Jab       0 MP  one enemy   A weak strike that costs no magicka.
+  4) Focus     0 MP  yourself    Gather your thoughts to restore magicka.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 2 2
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 2
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [##--------]  2/10
+ ENEMIES
+      1) Dungeon Warden     [#######---] 33/45
+------------------------------------------------------------------
+ * Bob casts Mend on Bob for 5 HP.
+------------------------------------------------------------------
+ The enemies are about to act...
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 3
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [######----]  6/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [##--------]  2/10
+ ENEMIES
+      1) Dungeon Warden     [#######---] 33/45
+------------------------------------------------------------------
+ * Dungeon Warden hits Alice for 4 damage.
+------------------------------------------------------------------
+ Waiting for Player 1 (Alice)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 3
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [######----]  6/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [##--------]  2/10
+ ENEMIES
+      1) Dungeon Warden     [#######---] 33/45
+------------------------------------------------------------------
+ * Alice uses Strike on Dungeon Warden, but it dodges.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Firebolt  3 MP  one enemy   Hurl a bolt of fire at one enemy.
+  2) Mend      2 MP  one player  Restore health to one player.
+  3) Jab       0 MP  one enemy   A weak strike that costs no magicka.
+  4) Focus     0 MP  yourself    Gather your thoughts to restore magicka.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 4
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 3
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [######----]  6/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [#######---]  7/10
+ ENEMIES
+      1) Dungeon Warden     [#######---] 33/45
+------------------------------------------------------------------
+ * Bob uses Focus and regains 5 MP.
+------------------------------------------------------------------
+ The enemies are about to act...
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 4
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [##--------]  2/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [#######---]  7/10
+ ENEMIES
+      1) Dungeon Warden     [#######---] 33/45
+------------------------------------------------------------------
+ * Dungeon Warden hits Alice for 4 damage.
+------------------------------------------------------------------
+ Waiting for Player 1 (Alice)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 4
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [#######---]  7/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [#######---]  7/10
+ ENEMIES
+      1) Dungeon Warden     [#######---] 33/45
+------------------------------------------------------------------
+ * Alice uses Small Potion and regains 5 HP.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Firebolt  3 MP  one enemy   Hurl a bolt of fire at one enemy.
+  2) Mend      2 MP  one player  Restore health to one player.
+  3) Jab       0 MP  one enemy   A weak strike that costs no magicka.
+  4) Focus     0 MP  yourself    Gather your thoughts to restore magicka.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 1 1
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 4
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [#######---]  7/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [####------]  4/10
+ ENEMIES
+      1) Dungeon Warden     [######----] 29/45
+------------------------------------------------------------------
+ * Bob casts Firebolt on Dungeon Warden for 4 damage.
+------------------------------------------------------------------
+ The enemies are about to act...
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 5
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [###-------]  3/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [####------]  4/10
+ ENEMIES
+      1) Dungeon Warden     [######----] 29/45
+------------------------------------------------------------------
+ * Dungeon Warden hits Alice for 4 damage.
+------------------------------------------------------------------
+ Waiting for Player 1 (Alice)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 5
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [###-------]  3/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [####------]  4/10
+ ENEMIES
+      1) Dungeon Warden     [######----] 25/45
+------------------------------------------------------------------
+ * Alice uses Strike on Dungeon Warden for 4 damage.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Firebolt  3 MP  one enemy   Hurl a bolt of fire at one enemy.
+  2) Mend      2 MP  one player  Restore health to one player.
+  3) Jab       0 MP  one enemy   A weak strike that costs no magicka.
+  4) Focus     0 MP  yourself    Gather your thoughts to restore magicka.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 2 1
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 5
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [#########-]  9/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [##--------]  2/10
+ ENEMIES
+      1) Dungeon Warden     [######----] 25/45
+------------------------------------------------------------------
+ * Bob casts Mend on Alice for 6 HP.
+------------------------------------------------------------------
+ The enemies are about to act...
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 6
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [#####-----]  5/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [##--------]  2/10
+ ENEMIES
+      1) Dungeon Warden     [######----] 25/45
+------------------------------------------------------------------
+ * Dungeon Warden hits Alice for 4 damage.
+------------------------------------------------------------------
+ Waiting for Player 1 (Alice)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 6
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [#####-----]  5/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [##--------]  2/10
+ ENEMIES
+      1) Dungeon Warden     [#####-----] 21/45
+------------------------------------------------------------------
+ * Alice uses Strike on Dungeon Warden for 4 damage.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Firebolt  3 MP  one enemy   Hurl a bolt of fire at one enemy.
+  2) Mend      2 MP  one player  Restore health to one player.
+  3) Jab       0 MP  one enemy   A weak strike that costs no magicka.
+  4) Focus     0 MP  yourself    Gather your thoughts to restore magicka.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 2 1
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 6
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [----------]  0/10
+ ENEMIES
+      1) Dungeon Warden     [#####-----] 21/45
+------------------------------------------------------------------
+ * Bob casts Mend on Alice for 5 HP.
+------------------------------------------------------------------
+ The enemies are about to act...
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 7
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [######----]  6/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [----------]  0/10
+ ENEMIES
+      1) Dungeon Warden     [#####-----] 21/45
+------------------------------------------------------------------
+ * Dungeon Warden hits Alice for 4 damage.
+------------------------------------------------------------------
+ Waiting for Player 1 (Alice)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 7
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [######----]  6/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [----------]  0/10
+ ENEMIES
+      1) Dungeon Warden     [####------] 17/45
+------------------------------------------------------------------
+ * Alice uses Strike on Dungeon Warden for 4 damage.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Firebolt  3 MP  one enemy   Hurl a bolt of fire at one enemy.
+  2) Mend      2 MP  one player  Restore health to one player.
+  3) Jab       0 MP  one enemy   A weak strike that costs no magicka.
+  4) Focus     0 MP  yourself    Gather your thoughts to restore magicka.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 4
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 7
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [######----]  6/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [#####-----]  5/10
+ ENEMIES
+      1) Dungeon Warden     [####------] 17/45
+------------------------------------------------------------------
+ * Bob uses Focus and regains 5 MP.
+------------------------------------------------------------------
+ The enemies are about to act...
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 8
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [##--------]  2/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [#####-----]  5/10
+ ENEMIES
+      1) Dungeon Warden     [####------] 17/45
+------------------------------------------------------------------
+ * Dungeon Warden hits Alice for 4 damage.
+------------------------------------------------------------------
+ Waiting for Player 1 (Alice)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 8
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [##--------]  2/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [#####-----]  5/10
+ ENEMIES
+      1) Dungeon Warden     [###-------] 13/45
+------------------------------------------------------------------
+ * Alice uses Strike on Dungeon Warden for 4 damage.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Firebolt  3 MP  one enemy   Hurl a bolt of fire at one enemy.
+  2) Mend      2 MP  one player  Restore health to one player.
+  3) Jab       0 MP  one enemy   A weak strike that costs no magicka.
+  4) Focus     0 MP  yourself    Gather your thoughts to restore magicka.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 2 1
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 8
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [########--]  8/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [###-------]  3/10
+ ENEMIES
+      1) Dungeon Warden     [###-------] 13/45
+------------------------------------------------------------------
+ * Bob casts Mend on Alice for 6 HP.
+------------------------------------------------------------------
+ The enemies are about to act...
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 9
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [########--]  8/10  [##########] 10/10
+ you> 2) Bob (Mage)         [#####-----]  5/10  [###-------]  3/10
+ ENEMIES
+      1) Dungeon Warden     [###-------] 13/45
+------------------------------------------------------------------
+ * Dungeon Warden hits Bob for 5 damage.
+------------------------------------------------------------------
+ Waiting for Player 1 (Alice)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 9
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [########--]  8/10  [##########] 10/10
+ you> 2) Bob (Mage)         [#####-----]  5/10  [###-------]  3/10
+ ENEMIES
+      1) Dungeon Warden     [##--------]  9/45
+------------------------------------------------------------------
+ * Alice uses Strike on Dungeon Warden for 4 damage.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Firebolt  3 MP  one enemy   Hurl a bolt of fire at one enemy.
+  2) Mend      2 MP  one player  Restore health to one player.
+  3) Jab       0 MP  one enemy   A weak strike that costs no magicka.
+  4) Focus     0 MP  yourself    Gather your thoughts to restore magicka.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 2 2
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 9
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [########--]  8/10  [##########] 10/10
+ you> 2) Bob (Mage)         [##########] 10/10  [#---------]  1/10
+ ENEMIES
+      1) Dungeon Warden     [##--------]  9/45
+------------------------------------------------------------------
+ * Bob casts Mend on Bob for 5 HP.
+------------------------------------------------------------------
+ The enemies are about to act...
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 10
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [########--]  8/10  [##########] 10/10
+ you> 2) Bob (Mage)         [#####-----]  5/10  [#---------]  1/10
+ ENEMIES
+      1) Dungeon Warden     [##--------]  9/45
+------------------------------------------------------------------
+ * Dungeon Warden hits Bob for 5 damage.
+------------------------------------------------------------------
+ Waiting for Player 1 (Alice)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 10
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [########--]  8/10  [##########] 10/10
+ you> 2) Bob (Mage)         [#####-----]  5/10  [#---------]  1/10
+ ENEMIES
+      1) Dungeon Warden     [#---------]  5/45
+------------------------------------------------------------------
+ * Alice uses Strike on Dungeon Warden for 4 damage.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Firebolt  3 MP  one enemy   Hurl a bolt of fire at one enemy.
+  2) Mend      2 MP  one player  Restore health to one player.
+  3) Jab       0 MP  one enemy   A weak strike that costs no magicka.
+  4) Focus     0 MP  yourself    Gather your thoughts to restore magicka.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 4
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 10
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [########--]  8/10  [##########] 10/10
+ you> 2) Bob (Mage)         [#####-----]  5/10  [######----]  6/10
+ ENEMIES
+      1) Dungeon Warden     [#---------]  5/45
+------------------------------------------------------------------
+ * Bob uses Focus and regains 5 MP.
+------------------------------------------------------------------
+ The enemies are about to act...
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 11
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [####------]  4/10  [##########] 10/10
+ you> 2) Bob (Mage)         [#####-----]  5/10  [######----]  6/10
+ ENEMIES
+      1) Dungeon Warden     [#---------]  5/45
+------------------------------------------------------------------
+ * Dungeon Warden hits Alice for 4 damage.
+------------------------------------------------------------------
+ Waiting for Player 1 (Alice)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 11
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [####------]  4/10  [##########] 10/10
+ you> 2) Bob (Mage)         [#####-----]  5/10  [######----]  6/10
+ ENEMIES
+      1) Dungeon Warden     [#---------]  1/45
+------------------------------------------------------------------
+ * Alice uses Strike on Dungeon Warden for 4 damage.
+------------------------------------------------------------------
+ >>> YOUR TURN <<<
+  1) Firebolt  3 MP  one enemy   Hurl a bolt of fire at one enemy.
+  2) Mend      2 MP  one player  Restore health to one player.
+  3) Jab       0 MP  one enemy   A weak strike that costs no magicka.
+  4) Focus     0 MP  yourself    Gather your thoughts to restore magicka.
+ Type an ability number, then an enemy number if needed (example: 1 2).
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+> 2 1
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 11
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+ you> 2) Bob (Mage)         [#####-----]  5/10  [####------]  4/10
+ ENEMIES
+      1) Dungeon Warden     [#---------]  1/45
+------------------------------------------------------------------
+ * Bob casts Mend on Alice for 6 HP.
+------------------------------------------------------------------
+ The enemies are about to act...
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 12
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+ you> 2) Bob (Mage)         [#####-----]  5/10  [####------]  4/10
+ ENEMIES
+      1) Dungeon Warden     [#---------]  1/45
+------------------------------------------------------------------
+ * Bob dodges Dungeon Warden's attack.
+------------------------------------------------------------------
+ Waiting for Player 1 (Alice)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 2  |  COMBAT, round 12
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+ you> 2) Bob (Mage)         [#####-----]  5/10  [####------]  4/10
+ ENEMIES
+      1) Dungeon Warden     [----------]  0/45  defeated
+------------------------------------------------------------------
+ * Alice uses Strike on Dungeon Warden for 4 damage.
+ * Dungeon Warden is defeated.
+------------------------------------------------------------------
+==================================================================
+ GAME OVER - VICTORY!
+ The party defeated the dungeon boss.
+------------------------------------------------------------------
+ Final score: reached floor 2 of 2
+ PARTY                       HP                 MP
+      1) Alice (Warrior)    [##########] 10/10  [##########] 10/10
+ you> 2) Bob (Mage)         [#####-----]  5/10  [####------]  4/10
+==================================================================
+ Press Enter to exit.
+(exit status 0)
+
+##############################################################################
+# Command-line and DNS checks
+##############################################################################
+--- Client help:  python3 client.py -h
+usage: client.py [-h] -i HOST -p PORT [-n NAME]
+
+Client for the two-player cooperative dungeon game.
+
+options:
+  -h, --help            show this help message and exit
+  -i HOST, --host HOST  server DNS hostname or IP address, required
+  -p PORT, --port PORT  server TCP port (1024-65535), required
+  -n NAME, --name NAME  your player name: 1-16 letters, digits or underscores
+                        (asked for if omitted)
+
+example: python3 client.py -i server.clute.edu -p 8080
+(exit status 0)
+
+--- Server help:  python3 server.py -h
+usage: server.py [-h] -p PORT [--floors N] [--seed SEED]
+
+Server for the two-player cooperative dungeon game. Listens on 0.0.0.0 and
+waits for two clients.
+
+options:
+  -h, --help            show this help message and exit
+  -p PORT, --port PORT  TCP port to listen on (1024-65535), required
+  --floors N            depth of the boss floor, 1-20 (default: 5)
+  --seed SEED           make every run identical, for testing
+
+example: python3 server.py -p 8080
+(exit status 0)
+
+--- Client without the required -i:  python3 client.py -p 50501
+usage: client.py [-h] -i HOST -p PORT [-n NAME]
+
+Client for the two-player cooperative dungeon game.
+
+options:
+  -h, --help            show this help message and exit
+  -i HOST, --host HOST  server DNS hostname or IP address, required
+  -p PORT, --port PORT  server TCP port (1024-65535), required
+  -n NAME, --name NAME  your player name: 1-16 letters, digits or underscores
+                        (asked for if omitted)
+
+example: python3 client.py -i server.clute.edu -p 8080
+
+client.py: error: the following arguments are required: -i/--host
+(exit status 2)
+
+--- Server with a port below 1024:  python3 server.py -p 80
+usage: server.py [-h] -p PORT [--floors N] [--seed SEED]
+
+Server for the two-player cooperative dungeon game. Listens on 0.0.0.0 and
+waits for two clients.
+
+options:
+  -h, --help            show this help message and exit
+  -p PORT, --port PORT  TCP port to listen on (1024-65535), required
+  --floors N            depth of the boss floor, 1-20 (default: 5)
+  --seed SEED           make every run identical, for testing
+
+example: python3 server.py -p 8080
+
+server.py: error: argument -p/--port: '80' is not a valid port: use a whole number from 1024 to 65535
+(exit status 2)
+
+--- Client with a port that is not a number:  python3 client.py -i localhost -p eighty
+usage: client.py [-h] -i HOST -p PORT [-n NAME]
+
+Client for the two-player cooperative dungeon game.
+
+options:
+  -h, --help            show this help message and exit
+  -i HOST, --host HOST  server DNS hostname or IP address, required
+  -p PORT, --port PORT  server TCP port (1024-65535), required
+  -n NAME, --name NAME  your player name: 1-16 letters, digits or underscores
+                        (asked for if omitted)
+
+example: python3 client.py -i server.clute.edu -p 8080
+
+client.py: error: argument -p/--port: 'eighty' is not a valid port: use a whole number from 1024 to 65535
+(exit status 2)
+
+--- Client with a hostname that DNS cannot resolve yet:  python3 client.py -i server.clute.edu -p 50501 -n Alice
+[ERROR] Unable to resolve DNS hostname 'server.clute.edu'.
+Please check your Cisco router DNS configuration ('ip dns server' / 'ip host') or verify domain spelling.
+(exit status 1)
+

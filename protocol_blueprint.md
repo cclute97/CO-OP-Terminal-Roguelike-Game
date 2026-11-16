@@ -670,7 +670,7 @@ Dead-peer detection: enable `SO_KEEPALIVE` on every accepted socket, with the id
 
 ### 6.4 Server receive loop and sends
 
-Each connection has two threads: a reader thread that runs `serve_client` (blocking `recv()` through `read_lines`) and a writer thread that runs `writer_loop`. The threading model is in `concurrency_design.md`; this section is the reference code for the socket handling. The `player` argument is the connection object. It has `sock`, `outq` (a `queue.Queue` of encoded messages with `maxsize=MAX_OUTQ`), `cause` (normally `None`), `writer` (the writer thread) and a `kill()` method that calls `sock.shutdown(socket.SHUT_RDWR)` and ignores `OSError` (for example when the socket is already closed). `kill()` does not block, takes no lock, and wakes both threads of that connection.
+Each connection has two threads: a reader thread that runs `serve_client` (blocking `recv()` through `read_lines`) and a writer thread that runs `writer_loop`. The threading model is in `concurrency_design.md`; this section is the reference code for the socket handling. The `player` argument is the connection object. It has `sock`, `outq` (a `queue.Queue` of encoded messages with `maxsize=MAX_OUTQ`), `cause` (normally `None`), `writer` (the writer thread) and a `kill()` method that calls `sock.shutdown(socket.SHUT_RDWR)` and then `sock.close()`, ignoring `OSError` from either (for example when the socket is already closed). Both calls are needed: a blocked `recv()` in another thread is woken by `shutdown` on Linux and by `close` on Windows. `kill()` does not block, takes no lock, and wakes both threads of that connection.
 
 ```python
 import queue
@@ -762,7 +762,7 @@ Notes:
 - There is no protocol version field.
 - Class, ability, item, enemy and event names, the stat set, the equipment slots, and the `MOVE` action set are the current design and are expected to grow. Adding an action, stat, slot or ability changes only the tables in sections 3 and 4.
 - The enemies' choices (whom they attack and with what) are made by the server. Clients see the result in `log` and in the updated HP.
-- HP and MP regenerate outside combat. The rules for it are not defined yet.
+- HP and MP regenerate outside combat. The regeneration rule, the damage and healing formulas, enemy behavior, events, loot, run generation and the current catalogue of classes, abilities, items and enemies are defined in `fsm_specification.md` section 8.
 - Equipping an item into an occupied slot returns the old item to `inventory`.
 - Starting items go to `inventory` when the run is initialised. They are not worn automatically.
 - The `cause` passed to `on_disconnect` is for logging and never appears on the wire. The values are `EOF`, `DISCONNECT`, `RST`, `BROKEN_PIPE`, `TIMEOUT`, `OS_ERROR`, `FRAMING`, `SEND_FAILED`, `BACKPRESSURE` (a connection's output queue was full) and `ERROR` (a handler raised an unexpected exception).
