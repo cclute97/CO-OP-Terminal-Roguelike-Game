@@ -1,19 +1,23 @@
-"""Server game state machine (fsm_specification.md).
+"""Server game state machine (sprint_1_fsm.md).
 
 The FSM is pure: it touches no socket, lock or queue.  ``handle`` takes the
 session and one event and returns a ``Result`` that says which messages to
 send and which connections to close.  server.py calls it while holding
 ``state_lock``, so every transition is one critical section.
 
-Each handler cites the transition numbers of fsm_specification.md section
+Each handler cites the transition numbers of sprint_1_fsm.md section
 4 and records them in ``session.trace`` so the server can log them.
 The numbers behind every roll and formula are in rules.py.
+
+The FSM reads no clock: a Departure carries the time the server noticed
+it, and a GraceCheck carries the current time (section 6.7).
 """
 
 import copy
 from dataclasses import dataclass, field
 import random
 
+import protocol
 import rules
 
 # States (section 3).  ``None`` is the end of the FSM after a shutdown.
@@ -24,8 +28,14 @@ CLASS_SELECT = "CLASS_SELECT"
 PLAYER_TURN = "PLAYER_TURN"
 EVALUATE_MOVE = "EVALUATE_MOVE"
 ENEMY_TURN = "ENEMY_TURN"
+PAUSED = "PAUSED"
 GAME_OVER = "GAME_OVER"
 CLEANUP = "CLEANUP"
+
+# Connection status of a seated player (section 2).
+CONNECTED = "CONNECTED"
+TEMPORARILY_DISCONNECTED = "TEMPORARILY_DISCONNECTED"
+QUIT_CAUSES = ("DISCONNECT", "ERROR")   # any other cause: connection lost
 
 ROLES = ("P1", "P2")
 FREE_ACTIONS = ("EQUIP", "UNEQUIP")
@@ -39,14 +49,26 @@ PHASE_ACTIONS = {
 
 @dataclass(frozen=True)
 class Departure:
-    """A connection has left.  ``cause`` is for logging only."""
+    """A connection has left.  ``now`` is a monotonic time in seconds.
+
+    The cause decides, during a run, between quitting (QUIT_CAUSES) and a
+    lost connection that pauses the run.
+    """
 
     cause: str
+    now: float = 0.0
+
+
+@dataclass(frozen=True)
+class GraceCheck:
+    """The server's periodic check of the rejoin deadlines."""
+
+    now: float
 
 
 @dataclass(frozen=True)
 class Event:
-    """``message`` is a parsed protocol.Message or a Departure."""
+    """``message`` is a protocol.Message, a Departure or a GraceCheck."""
 
     sender: object
     message: object
@@ -70,10 +92,16 @@ class Result:
 
 @dataclass
 class Player:
-    """One seat: the connection handle, the alias and the character."""
+    """One seat: the connection handle, the alias and the character.
+
+    While the player is TEMPORARILY_DISCONNECTED, ``conn`` is None and
+    ``deadline`` is the monotonic time by which they must rejoin.
+    """
 
     conn: object
     alias: str
+    status: str = CONNECTED
+    deadline: float = None
     class_id: str = None
     hp: int = None
     mp: int = None
@@ -108,6 +136,7 @@ class Session:
     enemies: list = None
     event: dict = None
     next_item: int = 1              # item ids are i1, i2, ... within a run
+    resume_state: str = None        # the state PAUSED interrupted
     trace: list = field(default_factory=list)   # transitions just taken
 
 
@@ -142,9 +171,31 @@ def take_trace(session):
     return numbers
 
 
+def away(session, role):
+    """True while the player in that seat is TEMPORARILY_DISCONNECTED."""
+    player = session.players[role]
+    return player is not None and player.status == TEMPORARILY_DISCONNECTED
+
+
+def connected_roles(session, leaving=None):
+    """The seats whose player is connected, without ``leaving``."""
+    return [role for role in ROLES if role != leaving
+            and session.players[role] is not None and not away(session, role)]
+
+
+def lost_aliases(session):
+    return [session.players[role].alias for role in ROLES
+            if away(session, role)]
+
+
 def describe(session):
     """A one-line summary of the session for the server log."""
     text = f"state {session.state}"
+    if session.state == PAUSED:
+        return (f"{text}: game state kept in memory (resumes "
+                f"{session.resume_state}), waiting up to "
+                f"{protocol.GRACE_PERIOD:g} s for "
+                f"{' and '.join(lost_aliases(session))} to rejoin")
     if session.state == PLAYER_TURN:
         text += f", phase {session.phase}, floor {session.floor}"
         if session.round:
@@ -190,6 +241,7 @@ def character(role, player):
     return {
         "role": role,
         "alias": player.alias,
+        "connected": player.status == CONNECTED,
         "class_id": player.class_id,
         "hp": player.hp,
         "mp": player.mp,
@@ -264,14 +316,25 @@ def handle(session, event):
     if session.state is None:
         return Result()
     sender, message = event.sender, event.message
+    if isinstance(message, GraceCheck):
+        return grace_check(session, message.now)
     role = role_of(session, sender)
     if isinstance(message, Departure):
-        return departure(session, role)
+        return departure(session, role, message)
     if message.msg_type == "CONNECT":
-        return lobby_check(session, sender, role, message.payload["alias"])
+        alias = message.payload["alias"]
+        if session.state == PAUSED:
+            return rejoin_check(session, sender, role, alias)
+        return lobby_check(session, sender, role, alias)
     if role is None:
         return reject(sender, "UNEXPECTED_MESSAGE",
                       "Send CONNECT before anything else.")
+    if session.state == PAUSED:
+        lost = lost_aliases(session)
+        verb = "rejoins" if len(lost) == 1 else "rejoin"
+        return reject(role, "UNEXPECTED_MESSAGE",
+                      f"The game is paused until {' and '.join(lost)} "
+                      f"{verb}.")
     if message.msg_type == "PICK_CLASS" and session.state == CLASS_SELECT:
         return class_check(session, role, message.payload["class_id"])
     if message.msg_type == "MOVE" and session.state == PLAYER_TURN:
@@ -312,6 +375,41 @@ def game_start(session):
         "partner_alias": session.players[other(role)].alias,
         "classes": copy.deepcopy(rules.CLASSES),
     }) for role in ROLES]
+
+
+def rejoin_check(session, sender, role, alias):
+    """Transitions 25 and 26: a lost player rejoins with the same alias."""
+    if role is not None:
+        return reject(role, "UNEXPECTED_MESSAGE", "You are already seated.")
+    lost = [r for r in ROLES if away(session, r)
+            and session.players[r].alias == alias]
+    if not lost:
+        names = " or ".join(lost_aliases(session))
+        error = {"reason": "SERVER_FULL", "fatal": True,
+                 "detail": f"The game is paused and only {names} can "
+                           f"rejoin it."}
+        return Result([(sender, "ERROR", error)], close=[sender])
+    role = lost[0]                              # P1's seat first
+    player = session.players[role]
+    player.conn, player.status, player.deadline = sender, CONNECTED, None
+    log = [f"{alias} rejoined the game."]
+    if away(session, other(role)):
+        fire(session, 26)
+        return Result(resume(session, [role], log), seated=role)
+    fire(session, 25)
+    session.state, session.resume_state = session.resume_state, None
+    return Result(resume(session, ROLES, log), seated=role)
+
+
+def resume(session, recipients, log):
+    """STATE_RESUME: what GAME_START said, plus the current snapshot."""
+    state = snapshot(session, log)
+    return [(role, "STATE_RESUME", {
+        "role": role,
+        "partner_alias": session.players[other(role)].alias,
+        "classes": copy.deepcopy(rules.CLASSES),
+        "state": state,
+    }) for role in recipients]
 
 
 def class_check(session, role, class_id):
@@ -779,18 +877,52 @@ def enemy_acts(session, enemy, target, log):
 # Departures, GAME_OVER and CLEANUP
 # --------------------------------------------------------------------------
 
-def departure(session, role):
-    """Transitions 4 and 20: a client left the lobby, or left a run."""
+def departure(session, role, leaving):
+    """Transitions 4, 20, 24 and 27: a client left the lobby or a run."""
     if role is None:
-        return Result()                         # it never held a seat
+        return Result()                         # it holds no seat (any more)
     if session.state == WAITING_FOR_PLAYERS:
         fire(session, 4)
         session.players[role] = None
         return Result()
-    fire(session, 20)
-    alias = session.players[role].alias
-    return finish(session, "ABORTED", f"{alias} disconnected.", [],
-                  remaining=[other(role)])
+    if leaving.cause in QUIT_CAUSES:
+        fire(session, 20)
+        alias = session.players[role].alias
+        return finish(session, "ABORTED", f"{alias} left the game.", [],
+                      remaining=connected_roles(session, leaving=role))
+    return connection_lost(session, role, leaving.now)
+
+
+def connection_lost(session, role, now):
+    """Transitions 24 and 27: hold the seat and pause the run."""
+    player = session.players[role]
+    player.conn, player.status = None, TEMPORARILY_DISCONNECTED
+    player.deadline = now + protocol.GRACE_PERIOD
+    if session.state == PAUSED:
+        fire(session, 27)
+        return Result()
+    fire(session, 24)
+    session.state, session.resume_state = PAUSED, session.state
+    log = [f"{player.alias} lost connection. The game is paused for up to "
+           f"{protocol.GRACE_PERIOD:g} seconds while {player.alias} "
+           f"rejoins."]
+    return Result([(other(role), "STATE_UPDATE", snapshot(session, log))])
+
+
+def grace_check(session, now):
+    """Transition 28: a lost player did not rejoin in time, ABORTED."""
+    if session.state != PAUSED:
+        return Result()
+    late = [role for role in ROLES
+            if away(session, role) and now >= session.players[role].deadline]
+    if not late:
+        return Result()
+    fire(session, 28)
+    alias = session.players[late[0]].alias
+    return finish(session, "ABORTED",
+                  f"{alias} did not rejoin within "
+                  f"{protocol.GRACE_PERIOD:g} seconds.", [],
+                  remaining=connected_roles(session))
 
 
 def finish(session, result, text, messages, remaining=ROLES):
@@ -805,10 +937,10 @@ def finish(session, result, text, messages, remaining=ROLES):
 
 
 def cleanup(session):
-    """Transition 22: close both connections and reset for a new run."""
+    """Transition 22: close every connection and reset for a new run."""
     fire(session, 22)
     session.state = CLEANUP
-    seated = [role for role in ROLES if session.players[role] is not None]
+    seated = connected_roles(session)      # a lost player has no connection
     reset(session)
     session.state = WAITING_FOR_PLAYERS
     return seated

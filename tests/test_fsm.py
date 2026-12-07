@@ -1,10 +1,11 @@
-"""Game-state vectors L1 to L22 from ai_prompts.md section 5.6.
+"""Game-state vectors L1 to L30 from ai_prompts.md section 5.6.
 
 The FSM is pure, so each test builds a session, feeds it events and looks
 at the returned Result.  Where a vector depends on a dice roll, the rule
 in rules.py is replaced by a fixed answer for that test.
 """
 
+import copy
 import os
 import random
 import sys
@@ -14,10 +15,11 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import fsm  # noqa: E402
+import protocol  # noqa: E402
 import rules  # noqa: E402
 from protocol import Message, encode, parse_message  # noqa: E402
 
-A, B, C = "conn-a", "conn-b", "conn-c"      # opaque connection handles
+A, B, C, D = "conn-a", "conn-b", "conn-c", "conn-d"   # opaque handles
 
 
 def send(session, sender, msg_type, **payload):
@@ -29,8 +31,12 @@ def move(session, sender, action, **keys):
     return send(session, sender, "MOVE", action=action, **keys)
 
 
-def leave(session, sender):
-    return fsm.handle(session, fsm.Event(sender, fsm.Departure("EOF")))
+def leave(session, sender, cause="EOF", now=0.0):
+    return fsm.handle(session, fsm.Event(sender, fsm.Departure(cause, now)))
+
+
+def grace_check(session, now):
+    return fsm.handle(session, fsm.Event(None, fsm.GraceCheck(now)))
 
 
 def lobby(**options):
@@ -73,6 +79,14 @@ def errors(result):
 def updates(result, role="P1"):
     return [payload for to, kind, payload in result.messages
             if kind == "STATE_UPDATE" and to == role]
+
+
+def sent(result):
+    return [(to, kind) for to, kind, _ in result.messages]
+
+
+def without_log(state):
+    return {key: value for key, value in state.items() if key != "log"}
 
 
 def game_over(result):
@@ -464,22 +478,24 @@ class CombatTests(unittest.TestCase):
 
 class DepartureTests(unittest.TestCase):
 
-    def test_L21_disconnect_aborts_the_run(self):
+    def test_L21_quitting_aborts_the_run(self):
         for build in (seated, running, combat):
-            session = build()
-            floor = session.floor
-            result = leave(session, B)
-            self.assertEqual(game_over(result), [("P1", "ABORTED")])
-            payload = result.messages[0][2]
-            self.assertEqual((payload["message"], payload["floor_reached"]),
-                             ("Bob disconnected.", floor))
-            self.assertEqual(result.close, ["P1", "P2"])
-            self.assertEqual(session.state, fsm.WAITING_FOR_PLAYERS)
-            self.assertEqual(session.players, {"P1": None, "P2": None})
-            self.assertEqual(fsm.take_trace(session)[-3:], [20, 21, 22])
-            self.assertEqual(leave(session, A).messages, [])    # ignored
-            self.assertEqual(send(session, C, "CONNECT",
-                                  alias="Carol").seated, "P1")
+            for cause in ("DISCONNECT", "ERROR"):
+                session = build()
+                floor = session.floor
+                result = leave(session, B, cause)
+                self.assertEqual(game_over(result), [("P1", "ABORTED")])
+                payload = result.messages[0][2]
+                self.assertEqual(
+                    (payload["message"], payload["floor_reached"]),
+                    ("Bob left the game.", floor))
+                self.assertEqual(result.close, ["P1", "P2"])
+                self.assertEqual(session.state, fsm.WAITING_FOR_PLAYERS)
+                self.assertEqual(session.players, {"P1": None, "P2": None})
+                self.assertEqual(fsm.take_trace(session)[-3:], [20, 21, 22])
+                self.assertEqual(leave(session, A).messages, [])  # ignored
+                self.assertEqual(send(session, C, "CONNECT",
+                                      alias="Carol").seated, "P1")
 
     def test_shutdown_ends_the_fsm(self):
         session = running()
@@ -487,6 +503,155 @@ class DepartureTests(unittest.TestCase):
         self.assertIsNone(session.state)
         self.assertEqual(fsm.take_trace(session)[-1], 23)
         self.assertEqual(send(session, C, "CONNECT", alias="C").messages, [])
+
+
+class ReconnectTests(unittest.TestCase):
+    """Vectors L23 to L30: the pause and rejoin rules of section 6.7."""
+
+    def assertValid(self, result):
+        for _, msg_type, payload in result.messages:
+            line = encode(msg_type, payload, 1)[:-1]
+            self.assertIsInstance(parse_message(line), Message)
+
+    def test_L23_lost_connection_pauses_the_run(self):
+        for cause in ("RST", "EOF"):
+            session = running()
+            self.assertEqual(session.active_player, "P1")
+            before = fsm.snapshot(session, [])
+            result = leave(session, A, cause, now=100.0)
+            self.assertEqual(session.state, fsm.PAUSED)
+            self.assertEqual(sent(result), [("P2", "STATE_UPDATE")])
+            self.assertValid(result)
+            state = result.messages[0][2]
+            self.assertIs(state["players"]["P1"]["connected"], False)
+            expected = copy.deepcopy(before)
+            expected["players"]["P1"]["connected"] = False
+            self.assertEqual(without_log(state), without_log(expected))
+            self.assertEqual(result.close, [])
+            self.assertEqual(fsm.take_trace(session)[-1], 24)
+
+    def test_L24_paused_run_accepts_no_moves(self):
+        session = combat()
+        self.assertEqual(session.active_player, "P2")
+        leave(session, A, "RST")
+        before = fsm.snapshot(session, [])
+        for msg_type, payload in (
+                ("MOVE", {"action": "USE_ABILITY", "ability_id": "firebolt",
+                          "target_id": "e1"}),
+                ("PICK_CLASS", {"class_id": "MAGE"})):
+            result = send(session, B, msg_type, **payload)
+            self.assertEqual(errors(result), [("P2", "UNEXPECTED_MESSAGE")])
+            self.assertEqual(len(result.messages), 1)
+            self.assertEqual((result.close, result.seated), ([], None))
+            self.assertEqual(session.state, fsm.PAUSED)
+            self.assertEqual(fsm.snapshot(session, []), before)
+
+    def test_L25_rejoin_resumes_the_run(self):
+        session = combat()
+        before = fsm.snapshot(session, [])
+        leave(session, A, "RST", now=100.0)
+        result = send(session, C, "CONNECT", alias="Alice")
+        self.assertEqual(result.seated, "P1")
+        self.assertEqual(sent(result), [("P1", "STATE_RESUME"),
+                                        ("P2", "STATE_RESUME")])
+        self.assertValid(result)
+        first, second = (payload for _, _, payload in result.messages)
+        self.assertEqual((first["role"], first["partner_alias"]),
+                         ("P1", "Bob"))
+        self.assertEqual((second["role"], second["partner_alias"]),
+                         ("P2", "Alice"))
+        for payload in (first, second):
+            self.assertEqual(payload["classes"], rules.CLASSES)
+            self.assertEqual(payload["state"], first["state"])
+            self.assertEqual(without_log(payload["state"]),
+                             without_log(before))
+        self.assertEqual(session.state, fsm.PLAYER_TURN)
+        self.assertEqual(fsm.role_of(session, C), "P1")
+        self.assertEqual(fsm.take_trace(session)[-1], 25)
+
+    def test_L26_only_the_lost_player_can_rejoin(self):
+        session = combat()
+        leave(session, A, "RST")
+        before = fsm.snapshot(session, [])
+        for alias in ("Carol", "Bob"):
+            result = send(session, C, "CONNECT", alias=alias)
+            self.assertEqual(sent(result), [(C, "ERROR")])
+            error = result.messages[0][2]
+            self.assertEqual((error["reason"], error["fatal"]),
+                             ("SERVER_FULL", True))
+            self.assertEqual((result.close, result.seated), ([C], None))
+            self.assertEqual(session.state, fsm.PAUSED)
+            self.assertEqual(fsm.snapshot(session, []), before)
+
+    def test_L27_grace_period_runs_out(self):
+        session = combat()
+        floor = session.floor
+        leave(session, A, "RST", now=100.0)
+        early = grace_check(session, 100.0 + protocol.GRACE_PERIOD - 1)
+        self.assertEqual((early.messages, early.close), ([], []))
+        self.assertEqual(session.state, fsm.PAUSED)
+        result = grace_check(session, 100.0 + protocol.GRACE_PERIOD)
+        self.assertEqual(game_over(result), [("P2", "ABORTED")])
+        payload = result.messages[0][2]
+        self.assertIn("Alice", payload["message"])
+        self.assertEqual(payload["floor_reached"], floor)
+        self.assertEqual(result.close, ["P2"])
+        self.assertEqual(session.state, fsm.WAITING_FOR_PLAYERS)
+        self.assertEqual(session.players, {"P1": None, "P2": None})
+        self.assertEqual(fsm.take_trace(session)[-3:], [28, 21, 22])
+
+    def test_L28_both_lost_and_both_rejoin(self):
+        session = combat()
+        before = fsm.snapshot(session, [])
+        leave(session, A, "RST", now=100.0)
+        result = leave(session, B, "EOF", now=110.0)
+        self.assertEqual((result.messages, result.close), ([], []))
+        self.assertEqual(session.state, fsm.PAUSED)
+        self.assertEqual(fsm.take_trace(session)[-1], 27)
+        result = send(session, D, "CONNECT", alias="Bob")
+        self.assertEqual(result.seated, "P2")
+        self.assertEqual(sent(result), [("P2", "STATE_RESUME")])
+        self.assertValid(result)
+        players = result.messages[0][2]["state"]["players"]
+        self.assertIs(players["P1"]["connected"], False)
+        self.assertEqual(session.state, fsm.PAUSED)
+        result = send(session, C, "CONNECT", alias="Alice")
+        self.assertEqual(result.seated, "P1")
+        self.assertEqual(sent(result), [("P1", "STATE_RESUME"),
+                                        ("P2", "STATE_RESUME")])
+        self.assertEqual(session.state, fsm.PLAYER_TURN)
+        self.assertEqual(without_log(result.messages[0][2]["state"]),
+                         without_log(before))
+
+    def test_L29_quit_while_paused_ends_the_run(self):
+        session = combat()
+        leave(session, A, "RST")
+        leave(session, B, "DISCONNECT")
+        self.assertEqual(session.state, fsm.WAITING_FOR_PLAYERS)
+        self.assertEqual(fsm.take_trace(session)[-3:], [20, 21, 22])
+        result = send(session, C, "CONNECT", alias="Alice")
+        self.assertEqual(result.seated, "P1")
+        self.assertEqual(sent(result), [("P1", "LOBBY_WAIT")])
+
+    def test_L30_rejoin_during_class_select(self):
+        session = seated()
+        send(session, A, "PICK_CLASS", class_id="WARRIOR")
+        leave(session, B, "RST")
+        self.assertEqual(session.state, fsm.PAUSED)
+        result = send(session, D, "CONNECT", alias="Bob")
+        self.assertEqual(result.seated, "P2")
+        self.assertEqual(sent(result), [("P1", "STATE_RESUME"),
+                                        ("P2", "STATE_RESUME")])
+        self.assertValid(result)
+        for _, _, payload in result.messages:
+            self.assertEqual(payload["state"]["phase"], "CLASS_SELECT")
+            self.assertEqual(payload["state"]["players"]["P1"]["class_id"],
+                             "WARRIOR")
+        self.assertEqual(session.state, fsm.CLASS_SELECT)
+        result = send(session, D, "PICK_CLASS", class_id="MAGE")
+        self.assertEqual(fsm.take_trace(session)[-1], 9)
+        self.assertEqual(session.state, fsm.PLAYER_TURN)
+        self.assertEqual(updates(result)[0]["phase"], "PATH")
 
 
 class RulesTests(unittest.TestCase):
@@ -607,7 +772,7 @@ class WholeGameTests(unittest.TestCase):
                 low, high = (int(n) for n in __import__("re").findall(
                     r"\d+", docstring))
                 cited.update(range(low, high + 1))
-        self.assertEqual(cited, set(range(1, 24)))
+        self.assertEqual(cited, set(range(1, 29)))
 
 
 if __name__ == "__main__":

@@ -6,16 +6,24 @@ The main thread reads what the player types and sends it.  A receiver
 thread reads the server's messages with the framing of protocol.py and
 redraws the screen.  The client holds no game logic: the server decides
 everything and this program only shows its STATE_UPDATE snapshots.
+
+"quit" ends the run for both players.  Ctrl+C resets the connection
+instead, so the server keeps the seat and the player can rejoin by running
+the client again with the same name (sprint_1_protocol.md section 6.5).
 """
 
 import socket
+import struct
 import sys
 import threading
 
 from cli import HelpfulParser, port_number
-from protocol import (ALIAS_RE, FramingError, encode, parse_message,
-                      read_lines)
+from protocol import (ALIAS_RE, GRACE_PERIOD, FramingError, encode,
+                      parse_message, read_lines)
 import ui
+
+# struct linger: two C ints on Linux and macOS, two u_shorts on Windows.
+LINGER_FORMAT = "HH" if sys.platform == "win32" else "ii"
 
 CONNECT_TIMEOUT = 10.0              # seconds to wait for the TCP handshake
 
@@ -91,8 +99,32 @@ class Client:
         with self.lock:
             if not self.finished:
                 self.finished = self.failed = True
-                self.show([f"[ERROR] {reason[0].upper()}{reason[1:]}",
-                           " Press Enter to exit."])
+                lines = [f"[ERROR] {reason[0].upper()}{reason[1:]}"]
+                if self.view.classes is not None:     # a run has a seat
+                    lines.append(self.rejoin_hint())
+                self.show(lines + [" Press Enter to exit."])
+
+    def rejoin_hint(self):
+        return (f" To rejoin, run the client again with the same name "
+                f"(-n {self.view.alias}) within {GRACE_PERIOD} seconds.")
+
+    def abort(self):
+        """Ctrl+C: reset the connection, so the server keeps the seat."""
+        with self.lock:
+            playing = not self.finished
+            seated = playing and self.view.classes is not None
+            self.finished = True
+        try:
+            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER,
+                                 struct.pack(LINGER_FORMAT, 1, 0))
+            self.sock.shutdown(socket.SHUT_RD)  # wakes the receiver on Linux
+        except OSError:
+            pass
+        self.sock.close()                       # zero linger: RST, not FIN
+        if playing:
+            print("\nYou dropped out of the game.")
+        if seated:
+            print(self.rejoin_hint())
 
     # ---------------------------------------------------- receiver thread
 
@@ -124,6 +156,12 @@ class Client:
                 view.partner = payload["partner_alias"]
                 view.classes = payload["classes"]
                 self.show(ui.game_start(view))
+            elif msg_type == "STATE_RESUME":
+                view.role = payload["role"]
+                view.partner = payload["partner_alias"]
+                view.classes = payload["classes"]
+                view.state = payload["state"]
+                self.show(ui.resumed(view))
             elif msg_type == "STATE_UPDATE":
                 view.state = payload    # a full snapshot replaces the old one
                 self.show(ui.screen(view))
@@ -142,7 +180,7 @@ class Client:
         while True:
             try:
                 text = input()
-            except (EOFError, KeyboardInterrupt):
+            except EOFError:
                 text = "quit"
             with self.lock:
                 if self.finished:
@@ -199,7 +237,11 @@ def main(argv=None):
     client.send_message("CONNECT", {"alias": alias})
     receiver = threading.Thread(target=client.receive_loop, daemon=True)
     receiver.start()
-    client.input_loop()
+    try:
+        client.input_loop()
+    except KeyboardInterrupt:               # Ctrl+C: drop out, keep the seat
+        client.abort()
+        return 130
     receiver.join(timeout=2.0)              # let the server's FIN arrive
     sock.close()
     return 1 if client.failed else 0

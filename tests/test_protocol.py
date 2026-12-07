@@ -1,7 +1,7 @@
 """Protocol vectors F, S, P, Q and D from ai_prompts.md section 5.
 
 One test per vector, named after its ID.  Samples and tables are read from
-protocol_blueprint.md when the tests run, so the code and the document
+sprint_1_protocol.md when the tests run, so the code and the document
 cannot drift apart unnoticed.
 """
 
@@ -29,7 +29,7 @@ M3 = (b'{"msg_type":"MOVE","timestamp":1727000102,"payload":'
       b'{"action":"USE_ABILITY","ability_id":"firebolt","target_id":"e1"}}')
 STREAM = M1 + b"\n" + M2 + b"\n" + M3 + b"\n"
 
-with open(os.path.join(ROOT, "protocol_blueprint.md"), encoding="utf-8",
+with open(os.path.join(ROOT, "sprint_1_protocol.md"), encoding="utf-8",
           newline="") as handle:
     BLUEPRINT = handle.read().replace("\r\n", "\n")
 
@@ -193,7 +193,7 @@ class SerializationTests(unittest.TestCase):
         self.assertLessEqual(abs(stamp - int(time.time())), 5)
 
     def test_S8_every_blueprint_sample_round_trips(self):
-        self.assertEqual(len(SAMPLES), 19)
+        self.assertEqual(len(SAMPLES), 20)
         for data in SAMPLES:
             line = encode(data["msg_type"], data["payload"],
                           data["timestamp"])
@@ -319,7 +319,7 @@ class ServerInputTests(unittest.TestCase):
 
 
 class ClientInputTests(unittest.TestCase):
-    """Vectors Q1 to Q14: messages the client receives."""
+    """Vectors Q1 to Q17: messages the client receives."""
 
     def rejected(self, data):
         result = parse(data)
@@ -330,10 +330,11 @@ class ClientInputTests(unittest.TestCase):
         kinds = set()
         for data in SAMPLES:
             if data["msg_type"] in ("LOBBY_WAIT", "GAME_START",
-                                    "STATE_UPDATE", "ERROR", "GAME_OVER"):
+                                    "STATE_UPDATE", "ERROR", "GAME_OVER",
+                                    "STATE_RESUME"):
                 self.assertIsInstance(parse(data), Message)
                 kinds.add(data["msg_type"])
-        self.assertEqual(len(kinds), 5)
+        self.assertEqual(len(kinds), 6)
 
     def test_Q2_unknown_phase(self):
         data = combat_update()
@@ -399,6 +400,24 @@ class ClientInputTests(unittest.TestCase):
     def test_Q14_unknown_error_reason(self):
         data = sample("ERROR")
         data["payload"]["reason"] = "TIMEOUT"
+        self.rejected(data)
+
+    def test_Q15_connected_missing_or_not_a_boolean(self):
+        data = combat_update()
+        del data["payload"]["players"]["P1"]["connected"]
+        self.rejected(data)
+        data = combat_update()
+        data["payload"]["players"]["P1"]["connected"] = 1
+        self.rejected(data)
+
+    def test_Q16_resume_state_is_checked_like_a_state_update(self):
+        data = sample("STATE_RESUME")
+        data["payload"]["state"]["phase"] = "LOBBY"
+        self.rejected(data)
+
+    def test_Q17_resume_without_classes(self):
+        data = sample("STATE_RESUME")
+        del data["payload"]["classes"]
         self.rejected(data)
 
 

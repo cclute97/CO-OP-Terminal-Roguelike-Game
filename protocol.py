@@ -1,4 +1,4 @@
-"""Wire format shared by the client and the server (protocol_blueprint.md).
+"""Wire format shared by the client and the server (sprint_1_protocol.md).
 
 Framing (section 2): one compact JSON object per line, UTF-8, ended by one
 LF byte.  ``read_lines`` turns the TCP byte stream back into lines and
@@ -12,9 +12,11 @@ import re
 import time
 
 MAX_LINE = 65536                    # bytes per message, not counting the LF
+GRACE_PERIOD = 60                   # seconds a lost player's seat is held
 
 MESSAGE_TYPES = ("CONNECT", "LOBBY_WAIT", "GAME_START", "PICK_CLASS", "MOVE",
-                 "STATE_UPDATE", "ERROR", "GAME_OVER", "DISCONNECT")
+                 "STATE_UPDATE", "ERROR", "GAME_OVER", "DISCONNECT",
+                 "STATE_RESUME")
 MOVE_ACTIONS = ("CHOOSE_PATH", "USE_ABILITY", "USE_ITEM", "EQUIP", "UNEQUIP",
                 "CHOOSE_OPTION")
 ERROR_REASONS = ("MALFORMED", "UNEXPECTED_MESSAGE", "OUT_OF_TURN",
@@ -235,6 +237,7 @@ ABILITY = obj({
 CHARACTER = obj({
     "role": ROLE,
     "alias": string,
+    "connected": boolean,
     "class_id": nullable(string),
     "hp": nullable(integer()),
     "mp": nullable(integer()),
@@ -285,6 +288,20 @@ def move(value):
     return problem or MOVE_SCHEMAS[value["action"]](value)
 
 
+STATE = obj({                       # the STATE_UPDATE payload (section 4.6)
+    "phase": one_of(PHASES),
+    "floor": integer(),
+    "final_floor": integer(),
+    "active_player": nullable(ROLE),
+    "round": nullable(integer()),
+    "turn_order": nullable(array_of(ROLE, length=2)),
+    "players": obj({"P1": CHARACTER, "P2": CHARACTER}),
+    "paths": nullable(array_of(PATH)),
+    "enemies": nullable(array_of(ENEMY)),
+    "event": nullable(EVENT),
+    "log": array_of(string),
+})
+
 # Payload schema of every message type (section 4)
 PAYLOAD_SCHEMAS = {
     "CONNECT": obj({
@@ -303,19 +320,7 @@ PAYLOAD_SCHEMAS = {
     }),
     "PICK_CLASS": obj({"class_id": string}),
     "MOVE": move,
-    "STATE_UPDATE": obj({
-        "phase": one_of(PHASES),
-        "floor": integer(),
-        "final_floor": integer(),
-        "active_player": nullable(ROLE),
-        "round": nullable(integer()),
-        "turn_order": nullable(array_of(ROLE, length=2)),
-        "players": obj({"P1": CHARACTER, "P2": CHARACTER}),
-        "paths": nullable(array_of(PATH)),
-        "enemies": nullable(array_of(ENEMY)),
-        "event": nullable(EVENT),
-        "log": array_of(string),
-    }),
+    "STATE_UPDATE": STATE,
     "ERROR": obj({
         "reason": one_of(ERROR_REASONS),
         "detail": string,
@@ -328,6 +333,12 @@ PAYLOAD_SCHEMAS = {
         "message": string,
     }),
     "DISCONNECT": obj({}),
+    "STATE_RESUME": obj({
+        "role": ROLE,
+        "partner_alias": string,
+        "classes": array_of(GAME_CLASS),
+        "state": STATE,
+    }),
 }
 
 

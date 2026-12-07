@@ -1,4 +1,4 @@
-"""Game content and formulas (fsm_specification.md section 8).
+"""Game content and formulas (sprint_1_fsm.md section 8).
 
 Everything that decides a number lives here: the classes, items, enemies
 and events, and the damage, healing, regeneration and loot rules.  The

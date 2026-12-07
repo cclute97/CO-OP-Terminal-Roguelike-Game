@@ -2,7 +2,7 @@
 
 Usage:  python3 server.py -p <port>
 
-Threads (concurrency_design.md): the main thread accepts connections, and
+Threads (sprint_2_concurrency.md): the main thread accepts connections, and
 every connection gets a reader thread (``serve_client``) and a writer
 thread (``writer_loop``).  One lock, ``state_lock``, guards the game
 session, the seats and the registry of unseated connections.  A received
@@ -10,6 +10,10 @@ line is parsed outside the lock; validation, the state change and the
 queuing of every resulting message then happen in one critical section.
 Nothing blocks while the lock is held: sending only queues a message, and
 log lines are collected under the lock and printed after it is released.
+
+A connection lost during a run pauses it and holds the seat for
+GRACE_PERIOD seconds (sprint_1_fsm.md section 6.7).  The accept loop
+checks the deadlines on every pass, so no timer thread is needed.
 """
 
 import logging
@@ -21,7 +25,8 @@ import time
 
 from cli import HelpfulParser, port_number
 import fsm
-from fsm import Departure, Event, handle as fsm_handle, new_session
+from fsm import (Departure, Event, GraceCheck, handle as fsm_handle,
+                 new_session)
 from protocol import FramingError, encode, parse_message, read_lines
 import rules
 
@@ -32,6 +37,18 @@ CLOSE = object()                    # sentinel: send what is queued, then close
 UNSEATED_TIMEOUT = 30.0             # seconds to send a valid CONNECT
 MAX_UNSEATED = 8                    # connections waiting to be seated
 KEEPALIVE = (("TCP_KEEPIDLE", 30), ("TCP_KEEPINTVL", 10), ("TCP_KEEPCNT", 3))
+CAUSES = {                          # how each departure cause is logged
+    "DISCONNECT": "the player quit (DISCONNECT message)",
+    "EOF": "the client closed the connection (EOF)",
+    "RST": "the connection was reset (ConnectionResetError)",
+    "BROKEN_PIPE": "broken pipe (BrokenPipeError)",
+    "TIMEOUT": "the connection timed out (TimeoutError)",
+    "OS_ERROR": "socket error (OSError)",
+    "FRAMING": "the client sent a message that is too long",
+    "SEND_FAILED": "a send to the client failed",
+    "BACKPRESSURE": "the client stopped reading (output queue full)",
+    "ERROR": "the server hit an unexpected error",
+}
 
 state_lock = threading.Lock()       # the only lock in the program
 session = new_session()             # guarded by state_lock
@@ -101,12 +118,19 @@ def summary(msg_type, payload):
                 "target_id")
         values = [str(payload[key]) for key in keys if key in payload]
         return f"MOVE {payload['action']} {' '.join(values)}".rstrip()
+    if msg_type == "STATE_RESUME":
+        state = summary("STATE_UPDATE", payload["state"])
+        return f"STATE_RESUME as {payload['role']}, {state[13:]}"
     if msg_type == "STATE_UPDATE":
         active = payload["active_player"] or "nobody"
         text = (f"STATE_UPDATE phase {payload['phase']}, "
                 f"floor {payload['floor']}")
         if payload["round"]:
             text += f", round {payload['round']}"
+        lost = [role for role, player in payload["players"].items()
+                if not player["connected"]]
+        if lost:
+            text += f", {' and '.join(lost)} disconnected"
         return f"{text}, active {active}"
     if msg_type == "ERROR":
         return f"ERROR {payload['reason']}: {payload['detail']}"
@@ -136,7 +160,7 @@ def note_outcome(outcome):                 # lock held
 
 
 # --------------------------------------------------------------------------
-# Sending and closing (protocol_blueprint.md section 6.4)
+# Sending and closing (sprint_1_protocol.md section 6.4)
 # --------------------------------------------------------------------------
 
 def serve_client(sock, player):     # runs in the connection's reader thread
@@ -218,7 +242,7 @@ def request_close(conn):                   # lock held
 
 
 # --------------------------------------------------------------------------
-# The pipeline for one received line (concurrency_design.md section 2)
+# The pipeline for one received line (sprint_2_concurrency.md section 2)
 # --------------------------------------------------------------------------
 
 def handle_line(player, line):
@@ -251,7 +275,9 @@ def apply_outcome(outcome, sender):        # lock held
         seats[outcome.seated] = sender
         unregister_unseated(sender)
         sender.sock.settimeout(None)       # a player may take minutes to move
-        note(f"    {sender.peer} is seated as {sender.seat}")
+        how = ("rejoins" if any(m[1] == "STATE_RESUME"
+                                for m in outcome.messages) else "is seated")
+        note(f"    {sender.peer} {how} as {sender.seat}")
     note_outcome(outcome)
     for recipient, msg_type, payload in outcome.messages:
         send_to(conn_for(recipient, sender), msg_type, payload, now)
@@ -267,9 +293,21 @@ def conn_for(recipient, sender):           # lock held
 
 
 def fsm_disconnect(player, cause):         # lock held
-    """Tell the FSM that a connection left (transitions 4, 20, 21, 22)."""
-    apply_outcome(fsm_handle(session, Event(player, Departure(cause))),
-                  player)
+    """Tell the FSM that a connection left (transitions 4, 20-22, 24, 27)."""
+    departure = Departure(cause, time.monotonic())
+    apply_outcome(fsm_handle(session, Event(player, departure)), player)
+
+
+def check_grace():
+    """End a paused run whose rejoin deadline passed (transitions 28, 21, 22).
+
+    Called by the accept thread on every pass, never with the lock held.
+    """
+    with state_lock:
+        check = GraceCheck(time.monotonic())
+        apply_outcome(fsm_handle(session, Event(None, check)), None)
+        lines = take_notes()
+    show(lines)
 
 
 def depart(player, cause):                 # lock held
@@ -277,7 +315,7 @@ def depart(player, cause):                 # lock held
     if player.departed:
         return
     player.departed = True
-    note(f"{player.name} left ({cause})")
+    note(f"{player.name} left (cause {cause}): {CAUSES.get(cause, cause)}")
     fsm_disconnect(player, cause)
     request_close(player)
 
@@ -323,8 +361,9 @@ def set_options(sock):
 
 def accept_loop(lsock):
     """Accept connections until ``running`` is cleared.  Never gives up."""
-    lsock.settimeout(1.0)                  # notice shutdown and Ctrl+C
-    while running:
+    lsock.settimeout(1.0)                  # notice shutdown and Ctrl+C, and
+    while running:                         # run the grace check every second
+        check_grace()
         try:
             sock, addr = lsock.accept()
         except TimeoutError:

@@ -1,12 +1,12 @@
 # Sequence Diagrams: Turn Synchronization, State Broadcast and Connection Lifecycle
 
-- **Server model:** multi-threaded, one reader thread and one writer thread per connection plus one lock, `state_lock` (see `concurrency_design.md`).
-- **Message names, validation steps and ERROR reasons:** `protocol_blueprint.md`. **Transition numbers:** `fsm_specification.md` section 4.
+- **Server model:** multi-threaded, one reader thread and one writer thread per connection plus one lock, `state_lock` (see `sprint_2_concurrency.md`).
+- **Message names, validation steps and ERROR reasons:** `sprint_1_protocol.md`. **Transition numbers:** `sprint_1_fsm.md` section 4.
 
 How to read the diagrams:
 
 - `Reader thread` runs the blocking receive loop of one connection. `Game FSM and session` is the shared state and the transition handlers, and the label `state_lock` marks code that runs with the lock held. `Writer thread` sends one connection's queued messages with `sendall()`.
-- In diagram 1, the writer threads are drawn explicitly. In diagrams 2 to 4, an arrow from `Game FSM and session` to a client means "queued in that connection's output queue inside the critical section, then sent by that connection's writer thread".
+- In diagram 1, the writer threads are drawn explicitly. In diagrams 2 to 5, an arrow from `Game FSM and session` to a client means "queued in that connection's output queue inside the critical section, then sent by that connection's writer thread".
 - The validation steps are the seven steps of blueprint section 5: steps 1 to 4 are schema checks, step 5 is state, step 6 is turn and step 7 is legality.
 
 ## 1. One `MOVE`: validation, mutation and broadcast
@@ -205,13 +205,15 @@ sequenceDiagram
 
     Note over T,G: CLASS_SELECT and the game loop: each reader thread waits in recv()<br/>Diagrams 1 to 3 show what happens for each received line
 
-    alt A player leaves or the connection fails
-        C2-->>T: DISCONNECT, then FIN or RST
-        Note over T: The DISCONNECT message is handled by dispatch<br/>A failure instead (EOF, ConnectionResetError, OSError) is reported by on_disconnect with no lock held
+    alt A player quits
+        C2-->>T: DISCONNECT (the player typed quit), then FIN
+        Note over T: The DISCONNECT message is handled by dispatch, with the lock held
         T->>G: with state_lock: depart(P2), runs once (transition 20)
         Note over G: Outcome is ABORTED<br/>Queue GAME_OVER for P1 and close requests for both<br/>Clear the session (transitions 21 and 22)
         G-->>C1: GAME_OVER (ABORTED)
         Note over T: Writers flush, shut down and close their sockets<br/>Readers see EOF and exit, and the connections are already marked departed
+    else A connection is lost (EOF, ConnectionResetError, OSError, failed send)
+        Note over T,G: The run pauses and the seat is held for 60 seconds (transition 24)<br/>Diagram 5 shows the pause, the rejoin and the deadline
     else Run ends normally
         G-->>C1: GAME_OVER (VICTORY or DEFEAT)
         G-->>C2: GAME_OVER (VICTORY or DEFEAT)
@@ -225,5 +227,56 @@ Narrative:
 
 - Accepting a connection and seating a player are separate steps. An accepted socket is only a socket until a valid `CONNECT` arrives, so idle or misbehaving connections cannot take a seat, and an unseated connection that stays silent is dropped after 30 seconds.
 - The accept thread never touches a client's data and never waits on one. Each connection's blocking calls happen in its own threads, so one silent or slow client cannot hold up the other.
-- A departure can produce several signals (a `DISCONNECT` message, then EOF, then a failed send). The `DISCONNECT` message is handled by `dispatch`, which calls `depart` while it holds the lock, and every other signal calls `on_disconnect`. Both end in `depart`, whose `departed` check makes sure the FSM sees exactly one transition 20.
+- A departure can produce several signals (a `DISCONNECT` message, then EOF, then a failed send). The `DISCONNECT` message is handled by `dispatch`, which calls `depart` while it holds the lock, and every other signal calls `on_disconnect`. Both end in `depart`, whose `departed` check makes sure the FSM sees exactly one departure transition (20 for a quit, 24 or 27 for a lost connection).
 - `on_disconnect` is always called with no lock held, and locked code only queues messages and calls `depart`. That is what keeps the single lock from ever being taken twice by the same thread.
+
+## 5. Lost connection, pause and rejoin
+
+Alice's client is stopped with Ctrl+C during her turn on floor 3. She starts it again with the same alias. The alternative at the end shows what happens if she does not come back in time.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C1 as Client 1 (Alice)
+    actor C2 as Client 2 (Bob)
+    actor C1b as Client 1 restarted (Alice)
+    participant A as Accept thread (main)
+    participant T as Reader and writer threads of the connection
+    participant G as Game FSM and session (state_lock)
+
+    Note over C1,G: PLAYER_TURN, floor 3, Alice is the active player
+    C1-xT: Ctrl+C: the client closes with SO_LINGER 0, so TCP sends RST
+    Note over T: recv() raises ConnectionResetError (cause RST)<br/>The reader calls on_disconnect with no lock held
+    T->>G: with state_lock: depart(P1) (transition 24)
+    Note over G: Alice is TEMPORARILY_DISCONNECTED, deadline in 60 s<br/>resume_state = PLAYER_TURN, nothing else changes<br/>The old connection is closed and its seat entry removed
+    G-->>C2: STATE_UPDATE (P1 connected false, "Alice lost connection")
+    C2->>T: MOVE
+    T->>G: with state_lock: the state is PAUSED (step 5)
+    G-->>C2: ERROR (UNEXPECTED_MESSAGE, "The game is paused until Alice rejoins.")
+    loop About once per second
+        A->>G: with state_lock: grace check, no deadline has passed
+    end
+
+    alt Alice rejoins within 60 seconds
+        C1b->>A: TCP connect
+        Note over A: A new Conn, unseated, with its own reader and writer threads
+        C1b->>T: CONNECT (alias Alice)
+        T->>G: with state_lock: the alias matches the disconnected P1 (transition 25)
+        Note over G: Seat the new connection as P1, connected again<br/>Back to PLAYER_TURN, Alice is still the active player
+        G-->>C1b: STATE_RESUME (role P1, partner Bob, classes, state)
+        G-->>C2: STATE_RESUME (role P2, partner Alice, classes, state)
+        Note over C1b,C2: The same snapshot as before the loss: floor, HP, MP, items, enemies, round, active player
+        C1b->>T: MOVE (Alice takes her turn)
+    else Nobody rejoins in time
+        A->>G: with state_lock: grace check, Alice's deadline has passed (transition 28)
+        Note over G: Outcome is ABORTED<br/>Queue GAME_OVER and a close request for P2, clear the session (transitions 21 and 22)
+        G-->>C2: GAME_OVER (ABORTED, "Alice did not rejoin within 60 seconds.")
+    end
+```
+
+Narrative:
+
+- The server tells a quit from a lost connection by the departure's cause: only a `DISCONNECT` message (or an unexpected handler exception) ends the run. Ctrl+C in the client deliberately resets the connection, so the server sees `ConnectionResetError`, as it would for a crashed client.
+- Nothing in the session changes while the run is paused. The lost player's data stays in `Session`, and only the seat table entry and the connection go away. That is why the rejoining client can be a brand-new process: everything it needs comes in `STATE_RESUME`.
+- The rejoin uses the ordinary path for a new connection: accept, register as unseated, `CONNECT`, seat. The only difference is that the FSM answers with `STATE_RESUME` to both players instead of `LOBBY_WAIT` or `GAME_START`.
+- The deadline needs no timer thread. The accept thread's loop wakes at least once per second for its accept timeout, and runs the grace check in a short critical section each time.

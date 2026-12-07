@@ -1,9 +1,9 @@
 # AI Prompting and Constraint Strategy
 
 - **AI tool:** Claude Code (Anthropic), working inside the project folder.
-- **Source of truth:** `protocol_blueprint.md` (wire format), `fsm_specification.md` (server states and transitions) and `concurrency_design.md` (threads, lock, output queues). The AI may use no other format.
+- **Source of truth:** `sprint_1_protocol.md` (the protocol blueprint: wire format), `sprint_1_fsm.md` (server states and transitions) and `sprint_2_concurrency.md` (threads, lock, output queues). The AI may use no other format.
 - **Goal:** every function that turns a message into bytes, or bytes into a message, matches the blueprint exactly. Generic socket boilerplate is not accepted.
-- **Prompt set:** v1
+- **Prompt set:** v2 (Sprint 5 added rule 12, prompt 8 and the reconnection vectors)
 
 ## 1. Approach
 
@@ -40,22 +40,25 @@ Generic AI output for a socket game fails in predictable ways. Each rule in the 
 | Gives the two players different timestamps or a different order for one update | Concurrency rule 11: one timestamp per critical section, `P1` before `P2` | C14 |
 | Adds heartbeats, acknowledgements or extra message types | Forbidden list | D1, D2 |
 | Lets the client compute damage or other results | Server authority rule | review checklist |
-| Invents damage formulas or enemy behavior | Game-rules rule: only the rules in `fsm_specification.md` section 8, kept in `rules.py` | review checklist |
+| Invents damage formulas or enemy behavior | Game-rules rule: only the rules in `sprint_1_fsm.md` section 8, kept in `rules.py` | review checklist |
 | Changes the tests or the documents so the code passes | Working method, step 4 | review checklist |
+| Deletes the game when a client drops, or lets the remaining player keep playing while the other is away | Reconnection rule 12 | L23, L24, T7 |
+| Sends `DISCONNECT` on Ctrl+C, so an interrupted client looks like a player who quit | Reconnection rule 12 | K2 |
+| Adds a timer thread or a `sleep` for the grace period | Concurrency rule 11 and reconnection rule 12 | C17 and the thread check in section 6 |
 
 ## 3. System prompt (`CLAUDE.md`)
 
 Copy this block into `CLAUDE.md` in the repository root.
 
 ```markdown
-# Project rules: CS457 cooperative dungeon game (Sprint 3)
+# Project rules: CS457 cooperative dungeon game (Sprint 5)
 
 You are implementing a two-player cooperative text roguelike over TCP in Python 3.12. Use the standard library only (including threading, queue and unittest). Tests are unittest classes, which pytest also collects.
 
 ## Source of truth
-- protocol_blueprint.md defines the wire format: framing, the nine message types and their fields, validation order, ERROR reasons and connection handling.
-- fsm_specification.md defines the server states, the 23 transitions, the turn rules and the edge cases.
-- concurrency_design.md defines the threads, the lock, the output queues and the critical sections.
+- sprint_1_protocol.md (the protocol blueprint) defines the wire format: framing, the ten message types and their fields, validation order, ERROR reasons, connection handling and rejoining.
+- sprint_1_fsm.md defines the server states, the 28 transitions, the turn rules and the edge cases, including the pause and rejoin rules of section 6.7.
+- sprint_2_concurrency.md defines the threads, the lock, the output queues and the critical sections.
 - Read the sections a task names before writing any code. Never work from memory or from a summary of these files.
 - If the documents disagree, or the task needs something they do not specify, stop and ask. Do not guess and do not improve the design.
 - Never edit any of these documents. If you think one is wrong, say so in your reply.
@@ -63,15 +66,16 @@ You are implementing a two-player cooperative text roguelike over TCP in Python 
 ## Rules you must follow
 1. Framing. One message per line: compact JSON (json.dumps with separators=(",", ":") and the default ensure_ascii), UTF-8, ended by a single LF byte. Receivers keep a bytes buffer per connection and split on b"\n" only, before decoding. Only a connection's writer thread calls sendall on its socket, and it sends whole messages. MAX_LINE is 65536.
 2. Envelope. Exactly the keys msg_type, timestamp (int) and payload (object). Extra keys are ignored on input and never produced on output. There is no sender or player_id field: identity comes from the socket.
-3. Names. Use the exact strings from the documents for message types, MOVE actions, ERROR reasons, roles ("P1", "P2"), phases, slots, stat keys, ability kinds and targets, and game outcomes. Never rename, abbreviate or add one.
+3. Names. Use the exact strings from the documents for message types, MOVE actions, ERROR reasons, roles ("P1", "P2"), phases, slots, stat keys, ability kinds and targets, game outcomes, states and connection statuses. Never rename, abbreviate or add one.
 4. Types. A JSON boolean is not an integer. A float is not an integer. Check every range and format the tables state (the alias pattern, the stat ranges).
 5. Validation order. Follow the seven steps in blueprint section 5 in that order. The first failure wins and produces the ERROR reason the blueprint defines. A rejected message never changes game state. The connection stays open unless the error is fatal.
 6. Parsers never raise on bad input. They return an error value that carries the ERROR reason.
 7. Server authority. The server computes every result: damage, healing, HP and MP, effective stats, equipment checks, loot and enemy actions. Clients send choices only and render STATE_UPDATE snapshots.
 8. Sockets. recv() returning b"" is EOF and ends the receive loop. Catch ConnectionResetError, ConnectionAbortedError, BrokenPipeError and TimeoutError by name where the cause matters, and OSError last for every other socket error, as in blueprint section 6.4. on_disconnect is idempotent. Every send goes through send_to, which only queues the message. Close a connection with close_connection, never with a bare sock.close(). Every accepted socket gets SO_KEEPALIVE (with the KEEPALIVE values in blueprint section 7) and TCP_NODELAY.
-9. State machine. Implement the states and transitions exactly as fsm_specification.md section 4 lists them. Each handler cites its transition number or numbers in a one-line docstring.
-10. Game rules. Every formula, dice roll and piece of game content (damage, healing, regeneration, backfire, enemy behavior, events, loot, run generation, classes, items, enemies) is defined in fsm_specification.md section 8 and lives in rules.py. fsm.py calls rules.py and never hard-codes a number. Do not add or change a rule in code: if the task needs one that section 8 does not define, stop and ask.
-11. Concurrency. One accept thread, and per connection one reader thread (serve_client) and one writer thread (writer_loop). One lock, state_lock, guards all game state, the seats and the registry of unseated connections. Take it only with `with state_lock:`. Parse (blueprint steps 1 to 4) outside it. Validate (steps 5 to 7), apply and queue the results in one critical section, with one timestamp for every message queued in it and P1's copy before P2's. Inside the lock there is no recv, sendall, sleep, join, blocking queue put, or call to on_disconnect or any other function that takes the lock. The FSM code takes no lock and does no I/O: it returns the messages to send and the connections to close. A DISCONNECT message is handled inside the critical section by depart(), the logic that on_disconnect also uses. Anything a departed connection still sends is ignored.
+9. State machine. Implement the states and transitions exactly as sprint_1_fsm.md section 4 lists them. Each handler cites its transition number or numbers in a one-line docstring.
+10. Game rules. Every formula, dice roll and piece of game content (damage, healing, regeneration, backfire, enemy behavior, events, loot, run generation, classes, items, enemies) is defined in sprint_1_fsm.md section 8 and lives in rules.py. fsm.py calls rules.py and never hard-codes a number. Do not add or change a rule in code: if the task needs one that section 8 does not define, stop and ask.
+11. Concurrency. One accept thread, and per connection one reader thread (serve_client) and one writer thread (writer_loop). One lock, state_lock, guards all game state, the seats and the registry of unseated connections. Take it only with `with state_lock:`. Parse (blueprint steps 1 to 4) outside it. Validate (steps 5 to 7), apply and queue the results in one critical section, with one timestamp for every message queued in it and P1's copy before P2's. Inside the lock there is no recv, sendall, sleep, join, blocking queue put, or call to on_disconnect or any other function that takes the lock. The FSM code takes no lock and does no I/O: it returns the messages to send and the connections to close. A DISCONNECT message is handled inside the critical section by depart(), the logic that on_disconnect also uses. Anything a departed connection still sends is ignored. The accept thread also runs the grace check once per pass of its loop, in one critical section.
+12. Reconnection. During a run, only a DISCONNECT message, or a departure with cause ERROR, ends the run. Every other departure is a lost connection: the run enters PAUSED, the seat is held for GRACE_PERIOD, and nothing in the game state changes until the player rejoins or the deadline passes (sprint_1_fsm.md section 6.7, transitions 24 to 28). A CONNECT with the alias of a disconnected player seats that player again, and every connected player gets STATE_RESUME. The FSM never addresses a message to a disconnected player and reads no clock: the time arrives in Departure and GraceCheck. No timer thread and no sleep. The client sends DISCONNECT only for the quit command; on Ctrl+C it resets the connection.
 
 ## Forbidden
 - New or renamed message types, fields, enum values, states or ERROR reasons. No heartbeats, acknowledgements, version fields or chat.
@@ -100,7 +104,7 @@ Run the prompts in order, one per session. Every prompt follows the same pattern
 ```text
 Task: write the tests first. Do not write any implementation.
 
-Read: ai_prompts.md section 5 (all vector tables), and protocol_blueprint.md sections 2.2, 2.3, 3, 4, 5 and 6.4.
+Read: ai_prompts.md section 5 (all vector tables), and sprint_1_protocol.md sections 2.2, 2.3, 3, 4, 5 and 6.4.
 
 Create these files, with one unittest test method per vector, named after the vector ID (for example test_F7_exact_max_line):
 - tests/test_protocol.py: vectors F1 to F10, S1 to S8, P1 to P26, Q1 to Q14 and D1 to D7, one test class per group
@@ -111,7 +115,7 @@ Rules:
 - In lifecycle tests, replace server.handle_line and server.on_disconnect with recording stubs (unittest.mock.patch.object). For C6, replace server.fsm_disconnect instead and keep the real handle_line, dispatch, depart and on_disconnect. For C13 and C14, replace server.parse_message and server.fsm_handle with stubs and keep the real handle_line and dispatch.
 - Use a FakeSocket: recv() returns the next chunk from a list, then b"" once, and the test fails if recv() is called again after that. The fake used for writer_loop has only sendall(). Use a small player object with sock, outq (a queue.Queue), cause, a kill() that counts its calls, and a writer stub with join() and is_alive().
 - Use only the inputs and expected results in the tables. Do not add vectors of your own.
-- Where a vector says "every sample in the blueprint", load the JSON code blocks from protocol_blueprint.md when the test runs. Do not copy them.
+- Where a vector says "every sample in the blueprint", load the JSON code blocks from sprint_1_protocol.md when the test runs. Do not copy them.
 - Skip section 5.6 (game-state vectors) for now.
 
 Done when: `python -m unittest discover -s tests` collects every test and each one fails only because protocol.py or server.py does not exist. Reply with the vector IDs covered by each file.
@@ -123,15 +127,15 @@ Stop and ask if a vector is ambiguous.
 ```text
 Task: implement the serializer in protocol.py.
 
-Read: protocol_blueprint.md sections 2.1 and 3.1.
+Read: sprint_1_protocol.md sections 2.1 and 3.1.
 
 Implement: encode(msg_type: str, payload: dict, timestamp: int | None = None) -> bytes
 
 Rules:
 - Build a dict with exactly the keys msg_type, timestamp, payload, in that order. timestamp defaults to int(time.time()). The optional argument exists so tests are deterministic.
 - Serialize with json.dumps(msg, separators=(",", ":")) and the default ensure_ascii, encode as UTF-8, and append one b"\n". No other whitespace, no CRLF.
-- Raise ValueError if msg_type is not one of the nine names in blueprint section 1, or if payload is not a dict. Do not validate the payload contents here.
-- Define MESSAGE_TYPES in protocol.py as a tuple of those nine names.
+- Raise ValueError if msg_type is not one of the ten names in blueprint section 1, or if payload is not a dict. Do not validate the payload contents here.
+- Define MESSAGE_TYPES in protocol.py as a tuple of those ten names.
 - Do not add a sender or player_id field.
 
 Tests that must pass: tests/test_protocol.py S1 to S7 (S8 needs prompts 4 and 5), and D1.
@@ -143,7 +147,7 @@ Done when: they pass. Reply with the tests run and the sections used.
 ```text
 Task: implement receiver framing in protocol.py.
 
-Read: protocol_blueprint.md sections 2.2, 2.4 and 6.2. Section 2.2 has the reference loop; implement the same behavior.
+Read: sprint_1_protocol.md sections 2.2, 2.4 and 6.2. Section 2.2 has the reference loop; implement the same behavior.
 
 Implement: MAX_LINE = 65536, class FramingError(Exception), and read_lines(sock), a generator that yields each complete line as bytes, without the LF.
 
@@ -164,7 +168,7 @@ Done when: they pass. Reply with the tests run and the sections used.
 ```text
 Task: implement the parser for the messages a client sends to the server.
 
-Read: protocol_blueprint.md sections 3.1, 3.2, 4.1, 4.4, 4.5, 4.9 and 5 (steps 2 to 4).
+Read: sprint_1_protocol.md sections 3.1, 3.2, 4.1, 4.4, 4.5, 4.9 and 5 (steps 2 to 4).
 
 Implement in protocol.py:
 - @dataclass(frozen=True) Message(msg_type: str, timestamp: int, payload: dict)
@@ -190,7 +194,7 @@ Done when: they pass. Reply with the tests run and the sections used.
 ```text
 Task: extend parse_message so it also validates the messages a client receives.
 
-Read: protocol_blueprint.md sections 3.2 (every common type), 4.2, 4.3, 4.6, 4.7 and 4.8.
+Read: sprint_1_protocol.md sections 3.2 (every common type), 4.2, 4.3, 4.6, 4.7 and 4.8.
 
 Rules:
 - Add payload schemas for LOBBY_WAIT, GAME_START, STATE_UPDATE, ERROR and GAME_OVER to the same table-driven structure from prompt 4. Define the common types (Stats, Item, Ability, Character, Enemy, Path, Event, Class) once and reuse them.
@@ -207,9 +211,9 @@ Done when: they pass. Reply with the tests run and the sections used.
 ```text
 Task: implement the connection lifecycle and the locking skeleton in server.py.
 
-Read: concurrency_design.md sections 2 to 5 and 8, protocol_blueprint.md sections 6 and 7, and fsm_specification.md section 6.5.
+Read: sprint_2_concurrency.md sections 2 to 5 and 8, sprint_1_protocol.md sections 6 and 7, and sprint_1_fsm.md section 6.5.
 
-Implement serve_client(sock, player), send_to(player, msg_type, payload, timestamp=None), writer_loop(player), close_connection(player) and on_disconnect(player, cause) as shown in blueprint section 6.4, plus these pieces from concurrency_design.md:
+Implement serve_client(sock, player), send_to(player, msg_type, payload, timestamp=None), writer_loop(player), close_connection(player) and on_disconnect(player, cause) as shown in blueprint section 6.4, plus these pieces from sprint_2_concurrency.md:
 - A Conn class (sock, outq with maxsize=MAX_OUTQ, seat, departed, cause, the reader and writer threads, and kill(), which calls shutdown(SHUT_RDWR) and then close() and ignores OSError) and the accept loop with its limits: SO_KEEPALIVE with the KEEPALIVE values, TCP_NODELAY, UNSEATED_TIMEOUT until the player is seated, MAX_UNSEATED, and a 1 second accept timeout. An OSError from accept() never stops the loop.
 - state_lock, a threading.Lock, a module-level session made by new_session(), and handle_line(player, line): parse_message outside the lock, then dispatch(player, message) inside `with state_lock:`. The line is dropped if the player is already departed.
 - dispatch(player, message), which runs with the lock held. A DISCONNECT message calls depart(player, "DISCONNECT"). Any other message goes to fsm_handle(session, Event(player, message)). dispatch passes the result to apply_outcome, which takes one timestamp, first records the seat if the result says the sender was just seated (in the server's seat table, removing the sender from the registry of unseated connections and calling sock.settimeout(None)), then queues every message of the result with send_to using that timestamp in the order returned, and calls request_close for every connection in the result's close list. request_close marks the connection departed, frees its seat and registry entry and queues CLOSE.
@@ -234,19 +238,44 @@ Done when: they pass. Reply with the tests run and the sections used.
 ```text
 Task: implement the server game state machine in fsm.py.
 
-Read: all of fsm_specification.md, protocol_blueprint.md sections 4, 5 and 7, and concurrency_design.md section 4.
+Read: all of sprint_1_fsm.md, sprint_1_protocol.md sections 4, 5 and 7, and sprint_2_concurrency.md section 4.
 
 Rules:
-- The states are exactly those in fsm_specification.md section 3. PLAYER_TURN has three sub-states, chosen by phase. The decision nodes of the diagram (lobby_check, class_check, turn_check, move_check, outcome, enemy_outcome, phase_check) are small pure functions.
-- Implement every transition, 1 to 23, of section 4. Each handler has a one-line docstring that cites its transition number or numbers.
+- The states are exactly those in sprint_1_fsm.md section 3. PLAYER_TURN has three sub-states, chosen by phase. The decision nodes of the diagram (lobby_check, class_check, turn_check, move_check, outcome, enemy_outcome, phase_check) are small pure functions.
+- Implement every transition, 1 to 23, of section 4 (prompt 8 adds 24 to 28). Each handler has a one-line docstring that cites its transition number or numbers.
 - Apply validation steps 5 to 7 of blueprint section 5 in that order, with the ERROR reasons defined there. A rejected message changes nothing.
 - fsm.py defines the dataclasses Event(sender, message), Departure(cause) and Result(messages, close, seated=None), the function handle(session, event) -> Result, and new_session(). messages is a list of (recipient, msg_type, payload). close is a list of recipients whose connections are closed once their queued messages are sent. seated is the role the sender was just seated as, or None. A recipient is "P1", "P2", or the sender's own handle for a client without a seat. An event is Event(sender, message), where message is a parsed Message or a Departure(cause). Handlers never touch sockets, locks or queues, so tests can build a session directly.
 - All results are computed here, on the server. Use session.rng (a random.Random) for every random choice so tests can seed it.
-- The game rules are in fsm_specification.md section 8. Put the game content and one small function per formula or dice roll in rules.py, and have fsm.py call them. Do not add a rule that section 8 does not define.
+- The game rules are in sprint_1_fsm.md section 8. Put the game content and one small function per formula or dice roll in rules.py, and have fsm.py call them. Do not add a rule that section 8 does not define.
 - Connect the FSM to server.py from prompt 6: server.py imports handle as fsm_handle and new_session, and dispatch calls fsm_handle while holding state_lock and queues the Result. A DISCONNECT message never reaches the FSM: depart() turns it, like every other departure, into Event(sender, Departure(cause)) through fsm_disconnect (transitions 4, 20, 21 and 22). The FSM never takes the lock and never calls on_disconnect.
 
 Tests: write tests/test_fsm.py from vectors L1 to L22 in ai_prompts.md section 5.6, one test per vector, and make them pass. Vectors L15 to L20 depend on dice rolls (dodge, enemy target, loot), so each test replaces those functions of rules.py with fixed answers.
 Done when: they pass and nothing from earlier prompts fails. Reply with the tests run and the sections used.
+Stop and ask if a vector or a transition is ambiguous.
+```
+
+### Prompt 8: stateful reconnection (Sprint 5)
+
+```text
+Task: implement stateful reconnection in protocol.py, fsm.py, server.py, client.py and ui.py.
+
+Read: sprint_1_protocol.md sections 3.2 (Character), 4.1, 4.6, 4.9, 4.10, 5, 6.1, 6.3, 6.4, 6.5 and 7; sprint_1_fsm.md sections 1 to 4, 6.4, 6.5 and 6.7; sprint_2_concurrency.md sections 2 to 5 and 8.
+
+Implement:
+- protocol.py: STATE_RESUME in MESSAGE_TYPES (after DISCONNECT) with its payload schema, where state is checked against the STATE_UPDATE schema; connected (bool) in the Character type; and GRACE_PERIOD = 60.
+- fsm.py: the PAUSED state, resume_state, each player's connection status (CONNECTED or TEMPORARILY_DISCONNECTED) and rejoin deadline, Departure(cause, now), GraceCheck(now), and transitions 24 to 28. Transition 20 now applies only to the causes DISCONNECT and ERROR. Every snapshot carries connected for both players.
+- server.py: check_grace() at the top of every pass of the accept loop (CS6), and fsm_disconnect passing time.monotonic() in Departure. A rejoin uses the existing seating path in apply_outcome.
+- client.py and ui.py: accept STATE_RESUME as the first message after CONNECT; on Ctrl+C, reset the connection (SO_LINGER on with a zero timeout, then close) without sending DISCONNECT; send DISCONNECT only for quit; show that the game is paused when the partner's connected is false; tell the player how to rejoin when the connection is lost.
+
+Rules:
+- Nothing in the session changes while PAUSED. A PICK_CLASS or MOVE in PAUSED gets UNEXPECTED_MESSAGE.
+- The FSM never addresses a message to a disconnected player and reads no clock.
+- No new thread, timer or lock. The grace check is one `with state_lock:` block on the accept thread, and log lines are printed after it.
+- GRACE_PERIOD is a module constant, so tests can shorten it.
+- The linger structure is two C ints on Linux and macOS and two unsigned shorts on Windows (blueprint section 6.4).
+
+Tests that must pass: D1, S8, Q1 and Q15 to Q17, L21 and L23 to L30, C17 and C18, K1 to K5, and the checks T2, T5 and T7 to T9 of sprint_2_concurrency.md section 9. Everything from prompts 1 to 7 must still pass, except where a vector above replaces it.
+Done when: they pass. Reply with the tests run and the sections used.
 Stop and ask if a vector or a transition is ambiguous.
 ```
 
@@ -286,7 +315,7 @@ M3 {"msg_type":"MOVE","timestamp":1727000102,"payload":{"action":"USE_ABILITY","
 | S5 | `encode("HELLO", {}, 1)` | Raises `ValueError` |
 | S6 | `encode("MOVE", [], 1)` | Raises `ValueError` |
 | S7 | `encode("CONNECT", {"alias": "Alice"})` | The `timestamp` in the output is an int within 5 seconds of `int(time.time())` |
-| S8 | Every single-message JSON sample in the blueprint (19 of them), passed through `encode` and then `parse_message` | Each comes back as an equal `Message` |
+| S8 | Every single-message JSON sample in the blueprint (20 of them), passed through `encode` and then `parse_message` | Each comes back as an equal `Message` |
 
 ### 5.3 Parsing messages the server receives: `parse_message`
 
@@ -332,7 +361,7 @@ Take the combat `STATE_UPDATE` sample from blueprint section 4.6, apply exactly 
 
 | ID | Change | Expected |
 | --- | --- | --- |
-| Q1 | None: every server-to-client sample in the blueprint (`LOBBY_WAIT`, `GAME_START`, `STATE_UPDATE`, `ERROR`, `GAME_OVER`) | Each returns a `Message` |
+| Q1 | None: every server-to-client sample in the blueprint (`LOBBY_WAIT`, `GAME_START`, `STATE_UPDATE`, `ERROR`, `GAME_OVER`, `STATE_RESUME`) | Each returns a `Message` |
 | Q2 | `phase` is `"LOBBY"` | `MALFORMED` |
 | Q3 | `active_player` is `"P3"` | `MALFORMED` |
 | Q4 | `turn_order` has one entry | `MALFORMED` |
@@ -346,14 +375,17 @@ Take the combat `STATE_UPDATE` sample from blueprint section 4.6, apply exactly 
 | Q12 | `players` has no `"P2"` | `MALFORMED` |
 | Q13 | The `GAME_OVER` sample has `outcome` `"DRAW"` | `MALFORMED` |
 | Q14 | The `ERROR` sample has `reason` `"TIMEOUT"` | `MALFORMED` |
+| Q15 | Alice's `connected` is missing, and separately, Alice's `connected` is `1` | `MALFORMED` for each |
+| Q16 | The `STATE_RESUME` sample has `state.phase` `"LOBBY"` (its `state` is checked like a `STATE_UPDATE` payload) | `MALFORMED` |
+| Q17 | The `STATE_RESUME` sample has no `classes` | `MALFORMED` |
 
 ### 5.5 Schema drift: the code must match the blueprint
 
-These tests read `protocol_blueprint.md` when they run. If someone changes the blueprint or the code without the other, one of them fails.
+These tests read `sprint_1_protocol.md` when they run. If someone changes the blueprint or the code without the other, one of them fails.
 
 | ID | Check |
 | --- | --- |
-| D1 | `MESSAGE_TYPES` equals the nine names in the table in section 1 |
+| D1 | `MESSAGE_TYPES` equals the ten names in the table in section 1 |
 | D2 | `MOVE_ACTIONS` equals the first column of the action table in section 4.5 (six names) |
 | D3 | `ERROR_REASONS` equals the first column of the reason table in section 5 (five names) |
 | D4 | `SLOTS` equals the ten names in the Slot line of section 3.2 |
@@ -387,8 +419,16 @@ Each vector gives a state, an event, and what must follow. They are checked in S
 | L18 | Combat. The last enemy dies while one player is at 0 HP and the other is not | The down player's `hp` becomes 1. The phase becomes `PATH` and the floor increases |
 | L19 | Combat. The first player of the round kills the last enemy | The second player and the enemy phase are skipped. Phase `PATH`, and `active_player` is the path picker for the new floor (`P1` on odd floors, `P2` on even floors) |
 | L20 | Final floor. The last enemy dies | `GAME_OVER` `VICTORY` |
-| L21 | Either player disconnects during `IN_GAME` | The remaining player gets `GAME_OVER` `ABORTED`. The server goes through `CLEANUP` back to `WAITING_FOR_PLAYERS` |
+| L21 | Either player quits during `IN_GAME`: a departure with cause `DISCONNECT`, and separately one with cause `ERROR` | The remaining player gets `GAME_OVER` `ABORTED` at once. The server goes through `CLEANUP` back to `WAITING_FOR_PLAYERS` |
 | L22 | A connection that has not been seated sends a `MOVE`, a `PICK_CLASS` or any other message except `CONNECT` and `DISCONNECT` | `ERROR` `UNEXPECTED_MESSAGE` to that connection only. It stays unseated and game state is unchanged |
+| L23 | `PLAYER_TURN`, `P1` active. `P1` departs with cause `RST` (and separately with `EOF`) | The state becomes `PAUSED`. One `STATE_UPDATE` goes to `P2` only, in which `players.P1.connected` is false and every other field except `log` equals the previous `STATE_UPDATE`. Nothing goes to `P1`, there is no `GAME_OVER`, and the close list is empty |
+| L24 | `PAUSED`, `P1` disconnected. `P2` sends a `MOVE` while `P2` is `active_player`, and separately a `PICK_CLASS` | `ERROR` `UNEXPECTED_MESSAGE` to `P2` only for each. Nothing changes |
+| L25 | `PAUSED`, `P1` disconnected during `PLAYER_TURN`. A connection that has not been seated sends `CONNECT` with `P1`'s alias | `seated` is `P1`. `STATE_RESUME` goes to `P1`, then to `P2`, each with its own `role`, the other player's alias as `partner_alias`, the classes from `GAME_START`, and the same `state`, in which both players' `connected` is true. The state is `PLAYER_TURN` again, and `active_player`, `phase`, `floor`, `round`, `turn_order`, both players' HP, MP and items, and the enemies are the same as before the loss |
+| L26 | `PAUSED`, `P1` disconnected. A connection that has not been seated sends `CONNECT` with an alias that is neither player's, and separately with `P2`'s alias | `ERROR` `SERVER_FULL` with `fatal` true to that connection, which is closed, for each. Still `PAUSED`, and nothing changes |
+| L27 | `PAUSED`, `P1`'s connection lost at time `t`. A grace check at `t + GRACE_PERIOD - 1`, then one at `t + GRACE_PERIOD` | The first check does nothing. The second sends `GAME_OVER` `ABORTED` to `P2`, with a `message` that names `P1`'s alias, puts `P2` in the close list, and goes through `CLEANUP` back to `WAITING_FOR_PLAYERS` |
+| L28 | `PAUSED`, `P1` disconnected. `P2`'s connection is lost too, then `P2` rejoins, then `P1` rejoins | After `P2`'s loss: still `PAUSED`, and nothing is sent. After `P2` rejoins: `STATE_RESUME` to `P2` only, with `P1`'s `connected` false, still `PAUSED`. After `P1` rejoins: `STATE_RESUME` to both, and the state that was paused is restored |
+| L29 | `PAUSED`, `P1` disconnected. `P2` sends `DISCONNECT` (a departure with cause `DISCONNECT`). Then a new connection sends `CONNECT` with `P1`'s alias | The run ends as `ABORTED` and goes through `CLEANUP` back to `WAITING_FOR_PLAYERS`. The later `CONNECT` is seated as `P1` of a new lobby and gets `LOBBY_WAIT` |
+| L30 | `CLASS_SELECT`, `P1` has picked. `P2`'s connection is lost, then `P2` rejoins, then `P2` picks a class | `STATE_RESUME` to both with phase `CLASS_SELECT` and `P1`'s `class_id` kept. The state is `CLASS_SELECT`, and `P2`'s pick then starts the run as in L7 |
 
 ### 5.7 Connection lifecycle
 
@@ -410,6 +450,18 @@ Each vector gives a state, an event, and what must follow. They are checked in S
 | C14 | `fsm_handle` returns messages for `P1` and `P2` from one `dispatch` call, with `seated` set to `"P1"` | Every message is queued with the same timestamp, in the order returned, and `send_to` is called with the lock held. The sender's seat is recorded, it leaves the registry of unseated connections, and its socket timeout is set to `None` |
 | C15 | `recv()` raises a plain `OSError` (for example host unreachable) | `on_disconnect` is called with cause `"OS_ERROR"`. `CLOSE` is queued and the socket is closed |
 | C16 | `on_disconnect` raises while `serve_client` is ending the connection | `CLOSE` is still queued and the socket is still closed, and the exception propagates |
+| C17 | `check_grace` runs | It takes `state_lock` with `with`, calls `fsm_handle` with `Event(None, GraceCheck(now))` where `now` is `time.monotonic()`, passes the result to `apply_outcome`, and prints its log lines only after the lock is released. The accept loop calls it on every pass, including a pass where `accept()` timed out |
+| C18 | `P1`'s old connection is departed and a new connection has been seated as `P1` (a rejoin). The old connection then reports EOF | `fsm_disconnect` is not called again, and `seats["P1"]` is still the new connection |
+
+### 5.8 Client: reconnection
+
+| ID | Situation | Expected |
+| --- | --- | --- |
+| K1 | The first message after `CONNECT` is the `STATE_RESUME` sample of blueprint section 4.10 | The client takes `role`, `partner_alias` and `classes` from it and draws the screen for its `state`. No `LOBBY_WAIT` or `GAME_START` is needed first |
+| K2 | Ctrl+C (`KeyboardInterrupt`) while the client waits for input | No `DISCONNECT` is sent. The socket gets `SO_LINGER` on with a zero timeout and is closed. The client prints that the player can rejoin by running it again with the same alias within 60 seconds |
+| K3 | The player types `quit` | `DISCONNECT` is sent, then the sending side is shut down (blueprint section 6.1) |
+| K4 | A `STATE_UPDATE` in which the partner's `connected` is false, while `active_player` is the client's own role | The status line says the partner lost connection and the game is paused. It does not say "YOUR TURN" |
+| K5 | EOF or a socket error before `GAME_OVER` | The client prints that the connection was lost and that the player can rejoin by running it again with the same alias within 60 seconds, and exits |
 
 ## 6. Review checklist
 
@@ -422,11 +474,11 @@ Apply this to the result of every prompt before accepting it.
    grep -nE "pickle|eval\(|exec\(|splitlines|makefile|except:|except Exception|\.send\(" *.py
    ```
 
-3. Names match the documents. The drift tests (D1 to D7) pass, and every `msg_type` string in the code is one of the nine.
-4. Every handler in `fsm.py` cites a transition number, and each transition from 1 to 23 is cited at least once.
-5. No game rule was invented. Every formula and every piece of game content in `rules.py` matches `fsm_specification.md` section 8, and `fsm.py` contains no numbers of its own.
+3. Names match the documents. The drift tests (D1 to D7) pass, and every `msg_type` string in the code is one of the ten.
+4. Every handler in `fsm.py` cites a transition number, and each transition from 1 to 28 is cited at least once.
+5. No game rule was invented. Every formula and every piece of game content in `rules.py` matches `sprint_1_fsm.md` section 8, and `fsm.py` contains no numbers of its own.
 6. The AI's reply lists the tests it ran, any deviation, any open question, and the sections it used. Each open question is answered by the student. If the answer changes the design, the document is updated first and the prompt is run again.
-7. Sending and locking follow `concurrency_design.md`. These commands print what is described:
+7. Sending and locking follow `sprint_2_concurrency.md`. These commands print what is described:
 
    ```bash
    grep -n "sendall" *.py                              # server.py: only inside writer_loop. client.py: only inside send_message
@@ -448,11 +500,13 @@ Apply this to the result of every prompt before accepting it.
 
 - F1 to F10, S1 to S8, P1 to P26, Q1 to Q14 and D1 to D7: `tests/test_protocol.py`.
 - L1 to L22: `tests/test_fsm.py`, plus a test that plays 60 random games and checks that every message the FSM returns passes `parse_message`, that an out-of-turn `MOVE` is always refused, and that every transition a complete game uses is taken (4, 7, 11, 20 and 23 have tests of their own). Another test checks that every transition from 1 to 23 is cited in a handler docstring.
-- C1 to C16: `tests/test_server.py`, plus the checks T1 to T6 of `concurrency_design.md` section 9 over real localhost sockets.
+- C1 to C16: `tests/test_server.py`, plus the checks T1 to T6 of `sprint_2_concurrency.md` section 9 over real localhost sockets.
 - The Sprint 3 command-line and DNS requirements and the client screens: `tests/test_client.py`.
 - The review checklist greps were run and are clean.
 
-**How Sprint 3 was actually run.** The plan above is one prompt per fresh session. In practice the student asked Claude Code to complete Sprint 3 in one request, and the seven tasks were done in order in a single session on 2026-11-15, each with its tests. Three things differ from the plan, and the rows below record them: the tests are `unittest` classes in four files instead of `pytest` tests in six, because `pytest` is not installed on the development machine; the game rules that Sprint 1 left open were chosen by the AI as defaults, written into `fsm_specification.md` section 8 first, and are the student's to change; and the design documents were corrected where the code showed a flaw.
+**How Sprint 3 was actually run.** The plan above is one prompt per fresh session. In practice the student asked Claude Code to complete Sprint 3 in one request, and the seven tasks were done in order in a single session on 2026-11-15, each with its tests. Three things differ from the plan, and the rows below record them: the tests are `unittest` classes in four files instead of `pytest` tests in six, because `pytest` is not installed on the development machine; the game rules that Sprint 1 left open were chosen by the AI as defaults, written into `sprint_1_fsm.md` section 8 first, and are the student's to change; and the design documents were corrected where the code showed a flaw.
+
+**Sprint 5 (2026-12-07).** The assignment requires stateful reconnection: a client that drops mid-game must be able to rejoin without losing the game state. The design was written into the documents before any code. The student chose a 60-second grace period, a frozen run while a player is away, rejoining by alias, and that only the `quit` command ends a run while Ctrl+C or a crash pauses it. The documents gained the `STATE_RESUME` message, the `connected` field, `GRACE_PERIOD`, the `PAUSED` state, transitions 24 to 28, rule 12, prompt 8, and the vectors Q15 to Q17, L23 to L30, C17, C18 and K1 to K5; S8, D1, Q1 and L21 were reworded. Prompt 8 then implemented the design in the same session: 163 tests in `tests/`, all passing on Windows 11 with Python 3.12. The new vectors are in `tests/test_protocol.py` (Q15 to Q17), `tests/test_fsm.py` (`ReconnectTests`, L23 to L30), `tests/test_server.py` (C17, C18, and T7 to T9 with T2, T5 and T6 reworked for the pause) and `tests/test_client.py` (`RejoinTests`, K1 to K5). K2 and K3 run `client.main` against a one-connection test server on localhost, which sees the reset from Ctrl+C as `ConnectionResetError` and the `quit` command as `DISCONNECT` followed by EOF.
 
 **Run log.** One row for each prompt, including what failed.
 
@@ -460,6 +514,9 @@ Apply this to the result of every prompt before accepting it.
 | --- | --- | --- | --- | --- |
 | 2026-11-15 | 1 (tests first) | Tests for F, S, P, Q and D written before `protocol.py`; C and L tests written with their modules | None | `unittest` instead of `pytest` (not installed); four test files instead of six. Prompt 1 and `CLAUDE.md` updated |
 | 2026-11-15 | 2 to 5 (protocol) | 67 of 67 on the first run | Added beyond the vectors: non-standard JSON constants (`NaN`, `Infinity`) and deeply nested input are rejected as `MALFORMED` instead of raising | None |
-| 2026-11-15 | 7 (FSM and rules) | 34 of 35 on the first run. The one failure was a wrong expected value in a test written by the AI (not a vector), which was corrected | The rules of the old "Not yet specified" list were needed for a playable game. The AI chose defaults and wrote them into `fsm_specification.md` section 8 before coding. Enemy attack power was raised once after a 300-game simulation showed a 97% win rate | Rule 10, prompt 7 and checklist item 5 now point to section 8 and `rules.py` instead of `NotImplementedError` |
-| 2026-11-15 | 6 (lifecycle) | 23 of 24 on the first run. The failing test (T4) sent more unread messages than `MAX_OUTQ`, so the server correctly dropped the connection; the test was reduced to 25 moves | Two design flaws found: `apply_outcome` could not route a message to a sender it had not seated yet or to a seat that `CLEANUP` had cleared, and on Windows `shutdown()` does not wake a blocked `recv()` | `concurrency_design.md` section 2 and blueprint section 6.4 corrected (server seat table, `request_close`, `kill()` also closes). Prompt 6 updated |
+| 2026-11-15 | 7 (FSM and rules) | 34 of 35 on the first run. The one failure was a wrong expected value in a test written by the AI (not a vector), which was corrected | The rules of the old "Not yet specified" list were needed for a playable game. The AI chose defaults and wrote them into `sprint_1_fsm.md` section 8 before coding. Enemy attack power was raised once after a 300-game simulation showed a 97% win rate | Rule 10, prompt 7 and checklist item 5 now point to section 8 and `rules.py` instead of `NotImplementedError` |
+| 2026-11-15 | 6 (lifecycle) | 23 of 24 on the first run. The failing test (T4) sent more unread messages than `MAX_OUTQ`, so the server correctly dropped the connection; the test was reduced to 25 moves | Two design flaws found: `apply_outcome` could not route a message to a sender it had not seated yet or to a seat that `CLEANUP` had cleared, and on Windows `shutdown()` does not wake a blocked `recv()` | `sprint_2_concurrency.md` section 2 and blueprint section 6.4 corrected (server seat table, `request_close`, `kill()` also closes). Prompt 6 updated |
 | 2026-11-15 | Client and UI (not one of the seven prompts) | 16 client tests pass; a full game was played by two `client.py` processes against `server.py` on localhost (`execution_log.txt`) | The client keeps one lock and one receiver thread of its own, and calls `sendall` in `send_message` | Checklist item 7 now says what `client.py` may contain |
+| 2026-12-07 | Reconnect design (before prompt 8) | No code yet. The drift test D1 and sample test S8 will fail until prompt 8 adds `STATE_RESUME` to the code | None: the design was written into the documents first. Four choices were the student's (grace period, frozen run, Ctrl+C behavior, rejoin by alias) | Rules 3, 11 and the new rule 12, prompt 8, and the vectors listed above. `CLAUDE.md` updated from section 3 |
+| 2026-12-07 | 8 (stateful reconnection) | The existing suite first: 136 of 142. The six failures were the tests whose vectors the design had changed (L21, S8, the citation range, T2, T5, T6); they were rewritten from the new vectors, and the new vectors were added. Then one new test (T2) failed on a race in the test itself: the server prints its log lines just after releasing the lock, so the test now waits for the line. The first draft of the K tests had two broken string escapes (a syntax error), fixed before they ran. 163 of 163 after that | None in the protocol or the FSM. Added for the logs and the screen only: the server logs each departure cause in words (for example `P1 left (cause RST): the connection was reset (ConnectionResetError)`) and says when a connection rejoins a seat; the client's help lists Ctrl+C | None |
+| 2026-12-07 | File renames (not a prompt) | 163 of 163 after the renames | None | For the final documentation package, `sow.md`, `protocol_blueprint.md`, `fsm_specification.md` and `concurrency_design.md` became `sprint_0_sow.md`, `sprint_1_protocol.md`, `sprint_1_fsm.md` and `sprint_2_concurrency.md`, and `sprint_4_topology.yaml` was copied in from Sprint 4. Every reference was updated, including the source-of-truth list in section 3 and `CLAUDE.md`, the prompts' reading lists, the code docstrings, and the test that reads the blueprint's samples. The contents of the documents did not change |

@@ -8,7 +8,7 @@ which stays the only judge of what is allowed.
 
 from dataclasses import dataclass
 
-from protocol import SLOTS
+from protocol import GRACE_PERIOD, SLOTS
 
 WIDTH = 66
 RULE = "=" * WIDTH
@@ -30,6 +30,9 @@ HELP = [
     "  stats               show both players' stats and abilities",
     "  help                show this list",
     "  quit                leave the game (this ends the run for both)",
+    "  Ctrl+C              drop out; the run waits while you run the",
+    f"                      client again with the same name (up to "
+    f"{GRACE_PERIOD} s)",
 ]
 
 
@@ -91,11 +94,13 @@ def lobby(view):
             "Waiting for Player 2 to join..."]
 
 
-def game_start(view):
-    lines = [RULE,
-             f" GAME START - you are {player_number(view.role)} "
-             f"({view.alias}). Your partner is {view.partner}.",
-             RULE, " Classes:"]
+def banner(view, title):
+    return [RULE, f" {title} - you are {player_number(view.role)} "
+                  f"({view.alias}). Your partner is {view.partner}.", RULE]
+
+
+def class_list(view):
+    lines = [" Classes:"]
     for number, game_class in enumerate(view.classes, start=1):
         lines.append(f" {number}) {game_class['name']}: "
                      f"{stat_line(game_class['base_stats'])}")
@@ -104,9 +109,22 @@ def game_start(view):
         for ability in game_class["abilities"]:
             lines.append(f"      {ability['name']} ({ability['mp_cost']} "
                          f"MP): {ability['description']}")
-    lines += [THIN, " >>> Choose your class: type its number and press "
-                    "Enter. <<<"]
     return lines
+
+
+def game_start(view):
+    return (banner(view, "GAME START") + class_list(view)
+            + [THIN, " >>> Choose your class: type its number and press "
+                     "Enter. <<<"])
+
+
+def resumed(view):
+    """The first screen after a rejoin (STATE_RESUME)."""
+    lines = banner(view, "GAME RESUMED")
+    me = view.state["players"][view.role]
+    if view.state["phase"] == "CLASS_SELECT" and me["class_id"] is None:
+        lines += class_list(view)
+    return lines + screen(view)
 
 
 def class_name(view, class_id):
@@ -178,6 +196,11 @@ def turn_status(view):
     """Whose turn it is, and what this player can type now."""
     state = view.state
     me = state["players"][view.role]
+    partner = state["players"][other(view.role)]
+    if not partner["connected"]:
+        return [f" {partner['alias']} lost connection. The game is paused "
+                f"until they rejoin (up to {GRACE_PERIOD} s).",
+                " (you can still type: inv, stats, help, quit)"]
     if state["phase"] == "CLASS_SELECT":
         if me["class_id"] is None:
             return [" >>> Choose your class: type its number. <<<"]

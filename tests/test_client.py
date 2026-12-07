@@ -1,7 +1,8 @@
 """Client checks: command-line arguments, DNS failure, screens, commands.
 
-These cover the Sprint 3 requirements that are about the client itself.
-The blueprint's STATE_UPDATE sample is used as the screen to draw.
+These cover the Sprint 3 requirements that are about the client itself,
+and vectors K1 to K5 (ai_prompts.md section 5.8) for rejoining.  The
+blueprint's STATE_UPDATE and STATE_RESUME samples are the screens to draw.
 """
 
 import contextlib
@@ -9,12 +10,15 @@ import io
 import os
 import socket
 import sys
+import threading
+import time
 import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import client  # noqa: E402
+from protocol import encode, parse_message, read_lines  # noqa: E402
 import server  # noqa: E402
 import ui  # noqa: E402
 from test_protocol import combat_update, sample  # noqa: E402
@@ -203,6 +207,121 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(ui.interpret(text, view())[0], "show")
         with self.assertRaises(ui.BadCommand):
             ui.interpret("1", ui.View("Alice"))     # before GAME_START
+
+
+class FakeServer:
+    """One localhost connection: reads CONNECT, sends GAME_START, then
+    records every message type until EOF ("EOF") or a reset ("RST")."""
+
+    def __init__(self):
+        self.lsock = socket.create_server(("127.0.0.1", 0))
+        self.port = self.lsock.getsockname()[1]
+        self.received, self.end = [], None
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+
+    def serve(self):
+        conn, _ = self.lsock.accept()
+        with conn:
+            lines = read_lines(conn)
+            try:
+                self.received.append(parse_message(next(lines)).msg_type)
+                conn.sendall(encode("GAME_START",
+                                    sample("GAME_START")["payload"]))
+                for line in lines:
+                    self.received.append(parse_message(line).msg_type)
+                self.end = "EOF"
+            except (ConnectionResetError, ConnectionAbortedError):
+                self.end = "RST"
+        self.lsock.close()
+
+
+class FakeSocket:
+    """recv() returns b"" or raises ``error``."""
+
+    def __init__(self, error=None):
+        self.error = error
+
+    def recv(self, _size):
+        if self.error:
+            raise self.error
+        return b""
+
+
+class RejoinTests(unittest.TestCase):
+
+    def play(self, typed):
+        """Run client.main against a FakeServer.  ``typed`` is what the
+        player types once GAME_START is on screen, or KeyboardInterrupt."""
+        fake = FakeServer()
+        out = io.StringIO()
+
+        def keyboard():
+            deadline = time.time() + 5
+            while "GAME START" not in out.getvalue():
+                if time.time() > deadline:
+                    raise AssertionError("GAME_START was never shown")
+                time.sleep(0.01)
+            if typed is KeyboardInterrupt:
+                raise KeyboardInterrupt
+            return typed
+        with (mock.patch("builtins.input", keyboard),
+              contextlib.redirect_stdout(out)):
+            status = client.main(["-i", "127.0.0.1", "-p", str(fake.port),
+                                  "-n", "Bob"])
+        fake.thread.join(5)
+        return status, out.getvalue(), fake
+
+    def test_K1_state_resume_as_the_first_message(self):
+        me = client.Client(None, "Bob")
+        payload = sample("STATE_RESUME")["payload"]
+        _, text = run(me.on_message, "STATE_RESUME", payload)
+        self.assertEqual((me.view.role, me.view.partner),
+                         ("P2", "Alice"))
+        self.assertEqual(me.view.classes, payload["classes"])
+        self.assertEqual(me.view.state, payload["state"])
+        self.assertIn("GAME RESUMED - you are Player 2 (Bob). Your partner "
+                      "is Alice.", text)
+        self.assertIn("1) Warrior", text)
+        self.assertIn("Alice rejoined the game.", text)
+        self.assertIn(">>> Choose your class: type its number. <<<", text)
+        self.assertEqual(ui.interpret("2", me.view), (
+            "send", "PICK_CLASS", {"class_id": "MAGE"}))
+
+    def test_K2_ctrl_c_resets_the_connection_and_keeps_the_seat(self):
+        status, text, fake = self.play(KeyboardInterrupt)
+        self.assertEqual(fake.received, ["CONNECT"])    # no DISCONNECT
+        self.assertEqual(fake.end, "RST")
+        self.assertEqual(status, 130)
+        self.assertIn("run the client again with the same name (-n Bob) "
+                      "within 60 seconds", text)
+
+    def test_K3_quit_sends_disconnect_then_fin(self):
+        status, text, fake = self.play("quit")
+        self.assertEqual(fake.received, ["CONNECT", "DISCONNECT"])
+        self.assertEqual(fake.end, "EOF")
+        self.assertEqual(status, 0)
+        self.assertIn("You left the game.", text)
+
+    def test_K4_paused_status_instead_of_your_turn(self):
+        paused = view("P1")
+        self.assertEqual(paused.state["active_player"], "P1")
+        paused.state["players"]["P2"]["connected"] = False
+        text = "\n".join(ui.screen(paused))
+        self.assertNotIn("YOUR TURN", text)
+        self.assertIn("Bob lost connection. The game is paused", text)
+        self.assertLessEqual(max(map(len, text.splitlines())), 79)
+
+    def test_K5_lost_connection_prints_how_to_rejoin(self):
+        for error in (None, ConnectionResetError("reset")):
+            me = client.Client(FakeSocket(error), "Alice")
+            me.view = view("P1")
+            _, text = run(me.receive_loop)
+            self.assertTrue(me.failed)
+            self.assertIn("[ERROR] The connection to the server was lost.",
+                          text)
+            self.assertIn("run the client again with the same name "
+                          "(-n Alice) within 60 seconds", text)
 
 
 if __name__ == "__main__":
