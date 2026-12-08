@@ -4,6 +4,9 @@ A turn-based text roguelike for two players over TCP. Both players connect to on
 
 Chris Clute, CS 457 Computer Networks, Fall 2026.
 
+- **Final report (Sprint 5):** [`sprint_5_report.md`](sprint_5_report.md)
+- **Video walkthrough:** https://www.loom.com/share/c0f406be4b59472b8bd2ba2a7d6de522
+
 ## How it works
 
 - **Server authority.** The server holds the whole game and computes every result: damage, healing, loot and enemy actions. Clients send only choices and draw the snapshots the server sends back.
@@ -131,3 +134,8 @@ python3 -m unittest discover -s tests
 | `sprint_4_topology.yaml` | Exported CML lab: one router (R1) with its configuration, two clients, the server and the external connector |
 | `sprint_4_dns_lookup.pcap` | Sprint 4 capture of Client 1's DNS lookup of `server.clute.edu` |
 | `sprint_4_network_report.pdf` | Sprint 4 network verification report: topology, router outputs, ping and DNS lookup |
+| `sprint_5_report.md` | Sprint 5 report: link impairment and reconnection tests (Part A), concurrency model, libraries and retrospective (Part B) |
+| `sprint5_degraded_network.pcap` | Sprint 5 capture of a game played under CML link impairment (150 ms latency, 20 ms jitter, 8% loss), with a drop, a rejoin and an expired grace period |
+| `sprint_5_annotated_impairment.png`, `sprint_5_annotated_reconnect.png` | Annotated screenshots of that capture, used in the report |
+| `link_impairment_settings_capture.png`, `link_impairment_ping_output_capture.png` | The CML link condition settings, and a ping from Client 1 under that condition |
+| `server_console_log.txt`, `alice_console_log.txt`, `bob_console_log.txt` | Console output of the server and both clients during the captured run |

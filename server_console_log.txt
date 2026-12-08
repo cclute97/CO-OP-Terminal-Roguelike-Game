@@ -1,0 +1,43 @@
+inserthostname-here:~/CO-OP-Terminal-Roguelike-Game$ python3 server.py -p 8080
+01:30:13 Listening on 0.0.0.0 port 8080 (FSM transitions 1, 2 -> WAITING_FOR_PLAYERS). Press Ctrl+C to stop.
+01:30:50 192.168.10.2:36174 connected
+01:30:50 192.168.10.2:36174 sent CONNECT Alice
+01:30:50     192.168.10.2:36174 is seated as P1
+01:30:50     FSM transition(s) 3 -> state WAITING_FOR_PLAYERS
+01:30:50     send to P1: LOBBY_WAIT
+01:31:23 192.168.11.2:45050 connected
+01:31:23 192.168.11.2:45050 sent CONNECT Bob
+01:31:23     192.168.11.2:45050 is seated as P2
+01:31:23     FSM transition(s) 5, 6 -> state CLASS_SELECT
+01:31:23     send to P1, P2: GAME_START
+01:31:30 P2 sent PICK_CLASS WARRIOR
+01:31:30     FSM transition(s) 8 -> state CLASS_SELECT
+01:31:30     send to P1, P2: STATE_UPDATE phase CLASS_SELECT, floor 0, active nobody
+01:31:43 P1 sent PICK_CLASS MAGE
+01:31:43     FSM transition(s) 9 -> state PLAYER_TURN, phase PATH, floor 1, active P1
+01:31:43     send to P1, P2: STATE_UPDATE phase PATH, floor 1, active P1
+01:33:17 P1 sent MOVE CHOOSE_PATH 0
+01:33:17     FSM transition(s) 12, 14 -> state PLAYER_TURN, phase EVENT, floor 1, active P2
+01:33:17     send to P1, P2: STATE_UPDATE phase EVENT, floor 1, active P2
+01:33:23 P1 sent MOVE CHOOSE_OPTION open
+01:33:23     FSM transition(s) 10 -> state PLAYER_TURN, phase EVENT, floor 1, active P2
+01:33:23     send to P1: ERROR OUT_OF_TURN: It is Bob's turn.
+01:33:32 P2 sent MOVE CHOOSE_OPTION open
+01:33:32     FSM transition(s) 12, 16 -> state PLAYER_TURN, phase PATH, floor 2, active P2
+01:33:32     send to P1, P2: STATE_UPDATE phase PATH, floor 2, active P2
+01:34:19 P2 left (cause RST): the connection was reset (ConnectionResetError)
+01:34:19     FSM transition(s) 24 -> state PAUSED: game state kept in memory (resumes PLAYER_TURN), waiting up to 60 s for Bob to rejoin
+01:34:19     send to P1: STATE_UPDATE phase PATH, floor 2, P2 disconnected, active P2
+01:34:29 192.168.11.2:55138 connected
+01:34:29 192.168.11.2:55138 sent CONNECT Bob
+01:34:29     192.168.11.2:55138 rejoins as P2
+01:34:29     FSM transition(s) 25 -> state PLAYER_TURN, phase PATH, floor 2, active P2
+01:34:29     send to P1: STATE_RESUME as P1, phase PATH, floor 2, active P2
+01:34:29     send to P2: STATE_RESUME as P2, phase PATH, floor 2, active P2
+01:35:00 P2 left (cause RST): the connection was reset (ConnectionResetError)
+01:35:00     FSM transition(s) 24 -> state PAUSED: game state kept in memory (resumes PLAYER_TURN), waiting up to 60 s for Bob to rejoin
+01:35:00     send to P1: STATE_UPDATE phase PATH, floor 2, P2 disconnected, active P2
+01:36:01     FSM transition(s) 28, 21, 22 -> state WAITING_FOR_PLAYERS
+01:36:01     send to P1: GAME_OVER ABORTED: Bob did not rejoin within 60 seconds.
+^C02:07:32 Server stopped (FSM transition 23).
+inserthostname-here:~/CO-OP-Terminal-Roguelike-Game$ 

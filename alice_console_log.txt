@@ -1,0 +1,183 @@
+inserthostname-here:~/CO-OP-Terminal-Roguelike-Game$ python3 client.py -i server
+.clute.edu -p 8080 -n Alice
+Connected to server.clute.edu (192.168.20.100) port 8080.
+You are Player 1 (Alice).
+Waiting for Player 2 to join...
+==================================================================
+ GAME START - you are Player 1 (Alice). Your partner is Bob.
+==================================================================
+ Classes:
+ 1) Warrior: HP 10  MP 10  STR 7  KNO 2  ATT 2  END 6  ARM 5  WIL 3  AGI 4
+      Starts with: Iron Sword, Small Potion
+      Strike (0 MP): A solid blow against one enemy.
+      Cleave (1 MP): Sweep your weapon through every enemy.
+ 2) Mage: HP 10  MP 10  STR 2  KNO 8  ATT 7  END 3  ARM 2  WIL 7  AGI 5
+      Starts with: Oak Staff, Cloth Robe
+      Firebolt (3 MP): Hurl a bolt of fire at one enemy.
+      Mend (2 MP): Restore health to one player.
+      Jab (0 MP): A weak strike that costs no magicka.
+      Focus (0 MP): Gather your thoughts to restore magicka.
+------------------------------------------------------------------
+ >>> Choose your class: type its number and press Enter. <<<
+------------------------------------------------------------------
+ * Bob chose Warrior.
+ PARTY                       HP                 MP
+ you> 1) Alice (choosing...)
+      2) Bob (Warrior)
+------------------------------------------------------------------
+ >>> Choose your class: type its number. <<<
+2
+==================================================================
+ FLOOR 1 of 5  |  PATH
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Mage)       [##########] 10/10  [##########] 10/10
+      2) Bob (Warrior)      [##########] 10/10  [##########] 10/10
+------------------------------------------------------------------
+ * Alice chose Mage.
+ * The party enters the dungeon.
+------------------------------------------------------------------
+ Paths ahead:
+  1) Unmarked stairwell (unknown)
+  2) Rusted iron gate (event)
+  3) Collapsed tunnel (combat)
+ >>> YOUR TURN <<<
+ Choose a path: type its number.
+ Your bag: 1) Oak Staff  2) Cloth Robe
+ Also: use <n>, equip <n>, unequip <n>, inv, stats, help, quit
+n
+ Unknown command 'n'. Type help for the list.
+equip
+ Type: equip <number>  (see: inv)
+
+unequip
+ Type: unequip <number>  (see: inv)
+equip
+ Type: equip <number>  (see: inv)
+unequip
+ Type: unequip <number>  (see: inv)
+equip
+ Type: equip <number>  (see: inv)
+enequip   
+ Unknown command 'enequip'. Type help for the list.
+help
+Commands:
+  <number>            choose a class, a path, an ability or an option
+  <number> <target>   use an ability on that enemy number
+                      (healing ability: 1 = Player 1, 2 = Player 2)
+  use <number>        use a consumable from your bag (costs your turn)
+  equip <number>      wear an item from your bag (free action)
+  unequip <number>    take off a worn item (free action)
+  inv                 show your bag and what you wear
+  stats               show both players' stats and abilities
+  help                show this list
+  quit                leave the game (this ends the run for both)
+  Ctrl+C              drop out; the run waits while you run the
+                      client again with the same name (up to 60 s)
+stats
+ Player 1 Alice (Mage)
+   HP 10  MP 10  STR 2  KNO 8  ATT 7  END 3  ARM 2  WIL 7  AGI 5
+   1) Firebolt  3 MP  one enemy   Hurl a bolt of fire at one enemy.
+   2) Mend      2 MP  one player  Restore health to one player.
+   3) Jab       0 MP  one enemy   A weak strike that costs no magicka.
+   4) Focus     0 MP  yourself    Gather your thoughts to restore magicka.
+ Player 2 Bob (Warrior)
+   HP 10  MP 10  STR 7  KNO 2  ATT 2  END 6  ARM 5  WIL 3  AGI 4
+   1) Strike    0 MP  one enemy   A solid blow against one enemy.
+   2) Cleave    1 MP  all enemies Sweep your weapon through every enemy.
+1
+==================================================================
+ FLOOR 1 of 5  |  EVENT
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Mage)       [##########] 10/10  [##########] 10/10
+      2) Bob (Warrior)      [##########] 10/10  [##########] 10/10
+------------------------------------------------------------------
+ * Alice chooses: Unmarked stairwell.
+ * The party finds: A dusty chest.
+------------------------------------------------------------------
+ A dusty chest
+ A chest sits in the middle of the room. It is not locked.
+  1) Open the chest
+  2) Leave it alone
+ Waiting for Player 2 (Bob)...
+ (you can still type: inv, stats, help, quit)
+1
+ [SERVER] OUT_OF_TURN: It is Bob's turn.
+==================================================================
+ FLOOR 2 of 5  |  PATH
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Mage)       [##########] 10/10  [##########] 10/10
+      2) Bob (Warrior)      [########--]  8/10  [##########] 10/10
+------------------------------------------------------------------
+ * A dart trap fires as Bob lifts the lid!
+ * Bob loses 2 HP.
+ * The party descends to floor 2.
+------------------------------------------------------------------
+ Paths ahead:
+  1) Mossy archway (combat)
+  2) Flooded side passage (unknown)
+  3) Collapsed tunnel (event)
+ Waiting for Player 2 (Bob)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 5  |  PATH
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Mage)       [##########] 10/10  [##########] 10/10
+      2) Bob (Warrior)      [########--]  8/10  [##########] 10/10
+------------------------------------------------------------------
+ * Bob lost connection. The game is paused for up to 60 seconds while Bob rejoins.
+------------------------------------------------------------------
+ Paths ahead:
+  1) Mossy archway (combat)
+  2) Flooded side passage (unknown)
+  3) Collapsed tunnel (event)
+ Bob lost connection. The game is paused until they rejoin (up to 60 s).
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ GAME RESUMED - you are Player 1 (Alice). Your partner is Bob.
+==================================================================
+==================================================================
+ FLOOR 2 of 5  |  PATH
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Mage)       [##########] 10/10  [##########] 10/10
+      2) Bob (Warrior)      [########--]  8/10  [##########] 10/10
+------------------------------------------------------------------
+ * Bob rejoined the game.
+------------------------------------------------------------------
+ Paths ahead:
+  1) Mossy archway (combat)
+  2) Flooded side passage (unknown)
+  3) Collapsed tunnel (event)
+ Waiting for Player 2 (Bob)...
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ FLOOR 2 of 5  |  PATH
+------------------------------------------------------------------
+ PARTY                       HP                 MP
+ you> 1) Alice (Mage)       [##########] 10/10  [##########] 10/10
+      2) Bob (Warrior)      [########--]  8/10  [##########] 10/10
+------------------------------------------------------------------
+ * Bob lost connection. The game is paused for up to 60 seconds while Bob rejoins.
+------------------------------------------------------------------
+ Paths ahead:
+  1) Mossy archway (combat)
+  2) Flooded side passage (unknown)
+  3) Collapsed tunnel (event)
+ Bob lost connection. The game is paused until they rejoin (up to 60 s).
+ (you can still type: inv, stats, help, quit)
+==================================================================
+ GAME OVER - RUN ABORTED
+ Bob did not rejoin within 60 seconds.
+------------------------------------------------------------------
+ Final score: reached floor 2 of 5
+ PARTY                       HP                 MP
+ you> 1) Alice (Mage)       [##########] 10/10  [##########] 10/10
+      2) Bob (Warrior)      [########--]  8/10  [##########] 10/10
+==================================================================
+ Press Enter to exit.
+
+inserthostname-here:~/CO-OP-Terminal-Roguelike-Game$ 
